@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"rd-kb/internal/kb"
 	"rd-kb/internal/model"
@@ -117,10 +119,12 @@ func (h *VdbHandler) Delete(c *gin.Context) {
 
 // Upload 上传文件到知识库 POST /api/vdb/upload?id= (multipart/form-data)
 func (h *VdbHandler) Upload(c *gin.Context) {
+	uid := h.uid(c)
 	vdbID := getQueryIntParam(c, "id")
 
 	file, err := c.FormFile("file")
 	if err != nil {
+		slog.Warn("vdb_upload_missing_file", "uid", uid, "vdb_id", vdbID)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择文件"})
 		return
 	}
@@ -132,23 +136,34 @@ func (h *VdbHandler) Upload(c *gin.Context) {
 		".xlsx": true,
 	}
 	if !allowedExts[ext] {
+		slog.Warn("vdb_upload_unsupported_ext", "uid", uid, "vdb_id", vdbID, "file", file.Filename, "ext", ext)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件格式，支持: txt, md, pdf, docx, xlsx"})
 		return
 	}
 
 	f, err := file.Open()
 	if err != nil {
+		slog.Error("vdb_upload_open_failed", "uid", uid, "vdb_id", vdbID, "file", file.Filename, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "打开文件失败"})
 		return
 	}
 	defer f.Close()
 
-	finfo, err := h.kbMgr.UploadFile(vdbID, h.uid(c), file.Filename, f)
+	finfo, err := h.kbMgr.UploadFile(vdbID, uid, file.Filename, f)
 	if err != nil {
+		slog.Error("vdb_upload_failed", "uid", uid, "vdb_id", vdbID, "file", file.Filename, "size", file.Size, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	slog.Info("vdb_upload_success",
+		"uid", uid,
+		"vdb_id", vdbID,
+		"file_id", finfo.ID,
+		"file", file.Filename,
+		"size", file.Size,
+		"md5", finfo.FileMD5,
+	)
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "file": finfo})
 }
 
@@ -166,7 +181,10 @@ func (h *VdbHandler) ProcessInfo(c *gin.Context) {
 // Retrieval 结构化混合检索开放接口 POST /api/vdb/retrieval
 // 返回 chunk 级结果（含 score / source / vdb 归属）。rerank 为必须步骤，未配置直接报错。
 func (h *VdbHandler) Retrieval(c *gin.Context) {
+	uid := h.uid(c)
+
 	if !h.kbMgr.RerankAvailable() {
+		slog.Warn("vdb_retrieval_rerank_not_configured", "uid", uid)
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": "rerank 未配置，开放检索接口不可用（需设置 api.rerank_api_uri 与 api.rerank_model_name）",
 		})
@@ -175,10 +193,12 @@ func (h *VdbHandler) Retrieval(c *gin.Context) {
 
 	var req model.VdbRetrievalRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		slog.Warn("vdb_retrieval_bad_request", "uid", uid, "error", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
 		return
 	}
 	if req.Query == "" {
+		slog.Warn("vdb_retrieval_empty_query", "uid", uid)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "query 不能为空"})
 		return
 	}
@@ -196,6 +216,7 @@ func (h *VdbHandler) Retrieval(c *gin.Context) {
 		scoreThreshold = *req.ScoreThreshold
 	}
 
+	start := time.Now()
 	var (
 		chunks []model.RetrievalChunk
 		err    error
@@ -206,9 +227,13 @@ func (h *VdbHandler) Retrieval(c *gin.Context) {
 	case req.VdbID > 0:
 		chunks, err = h.kbMgr.RetrieveInKB(req.Query, req.VdbID, topK, scoreThreshold)
 	default:
-		chunks = h.kbMgr.RetrieveAllKBs(req.Query, h.uid(c), topK, scoreThreshold)
+		chunks = h.kbMgr.RetrieveAllKBs(req.Query, uid, topK, scoreThreshold)
 	}
 	if err != nil {
+		slog.Error("vdb_retrieval_failed",
+			"uid", uid, "query", req.Query, "vdb_ids", req.VdbIDs, "vdb_id", req.VdbID,
+			"top_k", topK, "duration_ms", time.Since(start).Milliseconds(), "error", err,
+		)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -216,42 +241,71 @@ func (h *VdbHandler) Retrieval(c *gin.Context) {
 		chunks = []model.RetrievalChunk{}
 	}
 
+	slog.Info("vdb_retrieval_success",
+		"uid", uid, "query", req.Query, "vdb_ids", req.VdbIDs, "vdb_id", req.VdbID,
+		"top_k", topK, "result_count", len(chunks), "duration_ms", time.Since(start).Milliseconds(),
+	)
 	c.JSON(http.StatusOK, gin.H{"data": chunks})
 }
 
 // Search 在知识库中检索 POST /api/vdb/search
 func (h *VdbHandler) Search(c *gin.Context) {
+	uid := h.uid(c)
+
 	var req model.VdbSearchRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		slog.Warn("vdb_search_bad_request", "uid", uid, "error", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
 		return
 	}
 	if req.Query == "" {
+		slog.Warn("vdb_search_empty_query", "uid", uid)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "query 不能为空"})
 		return
 	}
 
+	start := time.Now()
 	if len(req.VdbIDs) > 0 {
-		result, err := h.kbMgr.SearchInKBs(req.Query, req.VdbIDs, h.uid(c), h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+		result, err := h.kbMgr.SearchInKBs(req.Query, req.VdbIDs, uid, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
 		if err != nil {
+			slog.Error("vdb_search_failed",
+				"uid", uid, "query", req.Query, "vdb_ids", req.VdbIDs,
+				"duration_ms", time.Since(start).Milliseconds(), "error", err,
+			)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		slog.Info("vdb_search_success",
+			"uid", uid, "query", req.Query, "vdb_ids", req.VdbIDs,
+			"result_len", len(result), "duration_ms", time.Since(start).Milliseconds(),
+		)
 		c.JSON(http.StatusOK, gin.H{"data": result})
 		return
 	}
 
 	if req.VdbID > 0 {
-		result, err := h.kbMgr.SearchInKB(req.Query, req.VdbID, h.uid(c), h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+		result, err := h.kbMgr.SearchInKB(req.Query, req.VdbID, uid, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
 		if err != nil {
+			slog.Error("vdb_search_failed",
+				"uid", uid, "query", req.Query, "vdb_id", req.VdbID,
+				"duration_ms", time.Since(start).Milliseconds(), "error", err,
+			)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		slog.Info("vdb_search_success",
+			"uid", uid, "query", req.Query, "vdb_id", req.VdbID,
+			"result_len", len(result), "duration_ms", time.Since(start).Milliseconds(),
+		)
 		c.JSON(http.StatusOK, gin.H{"data": result})
 		return
 	}
 
-	result := h.kbMgr.SearchAllKBs(req.Query, h.uid(c), h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+	result := h.kbMgr.SearchAllKBs(req.Query, uid, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+	slog.Info("vdb_search_success",
+		"uid", uid, "query", req.Query, "vdb_ids", "all",
+		"result_len", len(result), "duration_ms", time.Since(start).Milliseconds(),
+	)
 	c.JSON(http.StatusOK, gin.H{"data": result})
 }
 

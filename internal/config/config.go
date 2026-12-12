@@ -22,7 +22,7 @@ func Load(path string) (*model.Config, error) {
 	}
 
 	if cfg.Server.Port == 0 {
-		cfg.Server.Port = 19007
+		cfg.Server.Port = 20004
 	}
 	if cfg.KB.ChunkSize == 0 {
 		cfg.KB.ChunkSize = 300

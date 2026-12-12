@@ -86,7 +86,7 @@ go build -o rd-kb .
 ./rd-kb
 ```
 
-默认监听 `http://localhost:19007`，`/health` 返回 `{"status":"ok"}`。
+默认监听 `http://localhost:20004`，`/health` 返回 `{"status":"ok"}`。
 
 SQLite 元数据（`cfg.db`）与本地向量数据（`./vdb/`）会在首次启动时自动创建。
 
@@ -126,7 +126,7 @@ curl -H 'X-API-Key: your-secret-key' ...
 创建知识库：
 
 ```bash
-curl -X POST http://localhost:19007/api/v1/vdb \
+curl -X POST http://localhost:20004/api/v1/vdb \
   -H 'Content-Type: application/json' \
   -H 'X-UID: alice' \
   -d '{"name":"产品文档","is_public":false}'
@@ -146,7 +146,7 @@ curl -X POST http://localhost:19007/api/v1/vdb \
 上传文件（后台异步处理入库）：
 
 ```bash
-curl -X POST "http://localhost:19007/api/v1/vdb/upload?id=1" \
+curl -X POST "http://localhost:20004/api/v1/vdb/upload?id=1" \
   -H 'X-UID: alice' \
   -F 'file=@/path/to/doc.pdf'
 ```
@@ -161,7 +161,7 @@ curl -X POST "http://localhost:19007/api/v1/vdb/upload?id=1" \
 搜索（拼接上下文）：
 
 ```bash
-curl -X POST http://localhost:19007/api/v1/vdb/search \
+curl -X POST http://localhost:20004/api/v1/vdb/search \
   -H 'Content-Type: application/json' \
   -H 'X-UID: alice' \
   -d '{"query":"燃气费怎么算","vdb_ids":[1,2]}'
@@ -170,7 +170,7 @@ curl -X POST http://localhost:19007/api/v1/vdb/search \
 结构化检索（chunk 级结果）：
 
 ```bash
-curl -X POST http://localhost:19007/api/v1/vdb/retrieval \
+curl -X POST http://localhost:20004/api/v1/vdb/retrieval \
   -H 'Content-Type: application/json' \
   -H 'X-UID: alice' \
   -d '{"query":"燃气费怎么算","vdb_ids":[1],"top_k":5,"score_threshold":0.1}'
@@ -216,22 +216,31 @@ curl -X POST http://localhost:19007/api/v1/vdb/retrieval \
 ## Docker 打包
 
 ```bash
-./build/build.sh 0.1.0        # 构建镜像 rd-kb:0.1.0 并导出 release tar.gz
-./build/build.sh 0.1.0 --push # 构建并推送（需设置 REGISTRY）
-./build/build.sh --windows    # 仅交叉编译 Windows exe
+./build/build.sh           # 构建镜像 rd-kb:0.1.0
+./build/build.sh --push    # 构建并推送（需设置 REGISTRY）
+./build/build.sh --windows # 仅交叉编译 Windows exe
+./build/delivery.sh        # 导出镜像归档 + 部署包（交付用）
+./build/deploy.sh          # 宿主机部署（docker load 后执行）
 ```
 
-镜像为 Alpine 运行时（静态二进制，无 cgo）。运行时数据目录：`cfg.db`（元数据）、`./vdb/`（本地向量库）、`./upload_doc/`（上传文件）、`./log/`（日志）。
+镜像为 Alpine 运行时（静态二进制，无 cgo）。版本号固定 `0.1.0`（不用 `latest`）。
 
-运行容器：
+**build.sh** 只构建镜像；**delivery.sh** 生成两个交付产物：
+- `rd-kb.0.1.0.<时间戳>.tar.gz` — 镜像归档（`docker save` + gzip，可直接 `docker load -i`）
+- `rd-kb-deploy-config.0.1.0.<时间戳>.tar.gz` — 部署包（`deploy.sh` + `cfg.yml.template`）
+
+目标机器交付步骤：
 
 ```bash
-docker run -d -p 19007:19007 \
-  -v $(pwd)/cfg.yml:/opt/rd-kb/cfg.yml \
-  -v $(pwd)/vdb:/opt/rd-kb/vdb \
-  -v $(pwd)/cfg.db:/opt/rd-kb/cfg.db \
-  rd-kb:0.1.0
+# 1. 拷贝两个 tar.gz 到目标机器
+# 2. 导入镜像
+docker load -i rd-kb.0.1.0.<时间戳>.tar.gz
+# 3. 解压部署包并部署
+tar xzf rd-kb-deploy-config.0.1.0.<时间戳>.tar.gz
+cd build && ./deploy.sh
 ```
+
+`deploy.sh` 会把数据目录挂载到脚本同级的 `data/`（`cfg.yml`、`cfg.db`、`vdb`、`upload_doc`、`log`），容器删除后数据保留。
 
 ## MCP server
 
@@ -268,7 +277,7 @@ go build -o rd-kb-mcp ./cmd/mcp
 
 | 配置段 | 字段 | 说明 |
 |--------|------|------|
-| `server` | `port` | 监听端口，默认 19007 |
+| `server` | `port` | 监听端口，默认 20004 |
 | `server` | `debug` | 是否开启 debug 日志 |
 | `auth` | `api_key` | API Key，留空免认证，配置后强制校验 |
 | `store` | `backend` | `sqlite`（默认）/ `mysql` |

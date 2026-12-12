@@ -15,7 +15,8 @@ RUN apk add --no-cache ca-certificates tzdata \
     && echo "Asia/Shanghai" > /etc/timezone
 
 ENV LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8
+    LC_ALL=C.UTF-8 \
+    TZ=Asia/Shanghai
 
 WORKDIR /opt/rd-kb
 
@@ -26,6 +27,6 @@ COPY cfg.yml.template ./cfg.yml.template
 # 运行时数据目录：SQLite 元数据 cfg.db、本地向量库 ./vdb、上传文件 ./upload_doc、日志 ./log
 RUN mkdir -p log upload_doc vdb
 
-EXPOSE 19007
+EXPOSE 20004
 
 CMD ["./rd-kb"]

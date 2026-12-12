@@ -2,7 +2,7 @@
 # 复制为 cfg.yml 后按需修改：
 #   cp cfg.yml.template cfg.yml
 server:
-  port: 19007
+  port: 20004
   debug: true
 
 # ============================================================

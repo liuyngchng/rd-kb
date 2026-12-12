@@ -2,7 +2,9 @@ package logger
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -164,15 +166,23 @@ func (h *customHandler) WithGroup(name string) slog.Handler {
 	}
 }
 
-// Init 初始化日志，同时输出到控制台和按小时滚动的日志文件
+// Init 初始化日志：控制台 + 按日滚动的日志文件，滚动后旧文件自动 gzip 压缩。
+// 日志文件: log/app.YYYY-MM-DD.log；滚动后的旧文件压缩为 log/app.YYYY-MM-DD.log.gz。
+// app.log 为当前文件的软链接。
 func Init(debug bool) error {
-	// 按小时滚动的日志 writer
-	// 生成文件: app.2026-07-30-14.log, app.log 为当前文件的软链接
+	// 按日滚动的日志 writer
 	fileWriter, err := rotatelogs.New(
-		"log/app.%Y-%m-%d-%H.log",
+		"log/app.%Y-%m-%d.log",
 		rotatelogs.WithLinkName("log/app.log"),
-		rotatelogs.WithRotationTime(time.Hour),
-		rotatelogs.WithMaxAge(7*24*time.Hour), // 保留 7 天
+		rotatelogs.WithRotationTime(24*time.Hour),
+		rotatelogs.WithMaxAge(30*24*time.Hour), // 保留 30 天
+		rotatelogs.WithHandler(rotatelogs.HandlerFunc(func(e rotatelogs.Event) {
+			if fe, ok := e.(*rotatelogs.FileRotatedEvent); ok {
+				if err := gzipFile(fe.PreviousFile()); err != nil {
+					slog.Warn("logger_gzip_rotated_file_failed", "file", fe.PreviousFile(), "error", err)
+				}
+			}
+		})),
 	)
 	if err != nil {
 		return err
@@ -199,6 +209,43 @@ func Init(debug bool) error {
 	gin.DefaultWriter = multiWriter
 	gin.DefaultErrorWriter = multiWriter
 
+	return nil
+}
+
+// gzipFile 将指定文件压缩为 <path>.gz，并删除原文件。
+// 压缩失败时保留原文件，仅返回错误。
+func gzipFile(path string) error {
+	in, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("打开文件: %w", err)
+	}
+	defer in.Close()
+
+	out, err := os.Create(path + ".gz")
+	if err != nil {
+		return fmt.Errorf("创建 gz 文件: %w", err)
+	}
+
+	gz := gzip.NewWriter(out)
+	if _, err := io.Copy(gz, in); err != nil {
+		gz.Close()
+		out.Close()
+		os.Remove(path + ".gz")
+		return fmt.Errorf("压缩写入: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		out.Close()
+		os.Remove(path + ".gz")
+		return fmt.Errorf("关闭 gzip: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(path + ".gz")
+		return fmt.Errorf("关闭输出文件: %w", err)
+	}
+
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("删除原文件: %w", err)
+	}
 	return nil
 }
 

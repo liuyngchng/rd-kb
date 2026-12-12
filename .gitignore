@@ -11,10 +11,10 @@ cfg.db
 cfg.db-wal
 cfg.db-shm
 
-# 本地向量库 / 上传文件 / 日志
-vdb/
-upload_doc/
-log/
+# 本地向量库 / 上传文件 / 日志（仅项目根目录，锚定避免误伤 internal/vdb/ 源码）
+/vdb/
+/upload_doc/
+/log/
 
 # ============================================================
 # 编译与交付产物
@@ -22,9 +22,19 @@ log/
 rd-kb
 rd-kb-mcp
 rd-kb.exe
+
+# 交付产物（delivery.sh 生成）
+rd-kb.0.1.0.*.tar
+rd-kb.0.1.0.*.tar.gz
+rd-kb-deploy-config.*.tar.gz
+
+# 历史遗留的 release 产物（旧 build.sh 生成，已废弃但需忽略）
 rd-kb-release/
-rd-kb-release-*.tar.gz
 rd-kb-release-*.tar
+rd-kb-release-*.tar.gz
+
+# 部署数据目录（deploy.sh 生成）
+data/
 
 # ============================================================
 # 编辑器 / 系统残留
