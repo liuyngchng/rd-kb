@@ -1,0 +1,84 @@
+# rd-kb 知识库检索服务配置
+# 复制为 cfg.yml 后按需修改：
+#   cp cfg.yml.template cfg.yml
+server:
+  port: 19007
+  debug: true
+
+# ============================================================
+# API 认证（云端第三方接入用）
+# ============================================================
+# api_key 留空 = 免认证（本地/内网）；配置后所有 /api/v1/* 需携带
+#   Authorization: Bearer <key>   或   X-API-Key: <key>
+auth:
+  api_key: ""
+
+# ============================================================
+# 元数据存储配置
+# ============================================================
+# backend 可选值:
+#   sqlite — 本地 SQLite（默认，零配置，首次启动自动建表）
+#   mysql  — MySQL 数据库（需同时配置下方 mysql 段）
+store:
+  backend: "sqlite"
+
+# MySQL 配置（仅 store.backend 设为 "mysql" 时需要）
+mysql:
+  # DSN 格式: user:password@tcp(host:port)/dbname?charset=utf8mb4&parseTime=True&loc=Local
+  dsn: ""
+
+# ============================================================
+# Embedding / Rerank API 配置
+# ============================================================
+api:
+  # OpenAI 兼容 embedding 接口
+  embedding_api_uri: ""
+  embedding_api_key: ""
+  embedding_model_name: ""
+  # OpenAI/Cohere 兼容 rerank 接口（结构化检索 /vdb/retrieval 必须配置）
+  rerank_api_uri: ""
+  rerank_api_key: ""
+  rerank_model_name: ""
+
+# ============================================================
+# 向量存储配置
+# ============================================================
+# backend 可选值:
+#   local  — 本地 SQLite 向量存储（默认，数据文件在 ./vdb/kb_<id>.db）
+#   milvus — 远程 Milvus（需同时配置下方 milvus 段）
+#   qdrant — 远程 Qdrant（需同时配置下方 qdrant 段，支持 dense+sparse 混合检索）
+vector:
+  backend: "local"
+
+milvus:
+  uri: ""
+  token: ""
+  username: ""
+  password: ""
+
+qdrant:
+  host: "localhost"
+  port: 6334
+  api_key: ""
+  use_tls: false
+
+# ============================================================
+# 知识库参数
+# ============================================================
+kb:
+  chunk_size: 300
+  chunk_overlap: 80
+  top_k: 3
+  score_threshold: 0.1
+  rerank_enabled: false
+  rerank_retrieve_n: 15
+
+# ============================================================
+# 可选：对象存储（S3 文件存储，仅当需要时启用）
+# ============================================================
+oss:
+  type: "minio"
+  endpoint: ""
+  access_key: ""
+  secret_key: ""
+  bucket: "rd-kb"
