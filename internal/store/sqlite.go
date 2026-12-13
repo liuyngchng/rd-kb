@@ -88,6 +88,7 @@ func (s *SQLiteStore) migrate() error {
 			uid TEXT NOT NULL DEFAULT '',
 			name TEXT NOT NULL DEFAULT '',
 			key_hash TEXT NOT NULL UNIQUE,
+			key_encrypted TEXT NOT NULL DEFAULT '',
 			key_prefix TEXT NOT NULL DEFAULT '',
 			revoked INTEGER NOT NULL DEFAULT 0,
 			is_admin INTEGER NOT NULL DEFAULT 0,
@@ -263,7 +264,7 @@ func (s *SQLiteStore) CheckFileMD5Exists(vdbID int64, md5 string) (*model.VdbFil
 // API Key CRUD
 // ============================================================
 
-// CreateAPIKey 创建 API Key 记录（存哈希，不存明文）。
+// CreateAPIKey 创建 API Key 记录（存哈希 + AES 密文，不存明文）。
 func (s *SQLiteStore) CreateAPIKey(key *model.APIKey) (int64, error) {
 	revoked := 0
 	if key.Revoked {
@@ -274,8 +275,8 @@ func (s *SQLiteStore) CreateAPIKey(key *model.APIKey) (int64, error) {
 		isAdmin = 1
 	}
 	result, err := s.db.Exec(
-		`INSERT INTO api_keys (uid, name, key_hash, key_prefix, revoked, is_admin) VALUES (?, ?, ?, ?, ?, ?)`,
-		key.UID, key.Name, key.KeyHash, key.KeyPrefix, revoked, isAdmin,
+		`INSERT INTO api_keys (uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		key.UID, key.Name, key.KeyHash, key.KeyEncrypted, key.KeyPrefix, revoked, isAdmin,
 	)
 	if err != nil {
 		return 0, err
@@ -286,15 +287,27 @@ func (s *SQLiteStore) CreateAPIKey(key *model.APIKey) (int64, error) {
 // GetAPIKeyByHash 根据 sha256 哈希查询 API Key（校验用）。
 func (s *SQLiteStore) GetAPIKeyByHash(hash string) (*model.APIKey, error) {
 	row := s.db.QueryRow(
-		`SELECT id, uid, name, key_hash, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE key_hash = ?`, hash,
+		`SELECT id, uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE key_hash = ?`, hash,
 	)
 	return scanAPIKey(row)
 }
 
-// ListAPIKeys 列出指定用户的所有 API Key（不含哈希）。
+// GetAPIKeyByID 根据 ID 查询 API Key（查看明文用）。
+func (s *SQLiteStore) GetAPIKeyByID(id int64) (*model.APIKey, error) {
+	row := s.db.QueryRow(
+		`SELECT id, uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE id = ?`, id,
+	)
+	k, err := scanAPIKey(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return k, err
+}
+
+// ListAPIKeys 列出指定用户的所有 API Key（含密文，不含哈希）。
 func (s *SQLiteStore) ListAPIKeys(uid string) ([]model.APIKey, error) {
 	rows, err := s.db.Query(
-		`SELECT id, uid, name, key_hash, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE uid = ? ORDER BY created_at DESC`, uid,
+		`SELECT id, uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE uid = ? ORDER BY created_at DESC`, uid,
 	)
 	if err != nil {
 		return nil, err
@@ -482,7 +495,7 @@ func scanVdbFileInfoList(rows *sql.Rows) ([]model.VdbFileInfo, error) {
 func scanAPIKey(row *sql.Row) (*model.APIKey, error) {
 	var k model.APIKey
 	var revoked, isAdmin int
-	err := row.Scan(&k.ID, &k.UID, &k.Name, &k.KeyHash, &k.KeyPrefix, &revoked, &isAdmin, &k.CreatedAt)
+	err := row.Scan(&k.ID, &k.UID, &k.Name, &k.KeyHash, &k.KeyEncrypted, &k.KeyPrefix, &revoked, &isAdmin, &k.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +509,7 @@ func scanAPIKeyList(rows *sql.Rows) ([]model.APIKey, error) {
 	for rows.Next() {
 		var k model.APIKey
 		var revoked, isAdmin int
-		if err := rows.Scan(&k.ID, &k.UID, &k.Name, &k.KeyHash, &k.KeyPrefix, &revoked, &isAdmin, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.UID, &k.Name, &k.KeyHash, &k.KeyEncrypted, &k.KeyPrefix, &revoked, &isAdmin, &k.CreatedAt); err != nil {
 			return nil, err
 		}
 		k.Revoked = revoked != 0

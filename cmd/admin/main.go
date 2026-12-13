@@ -35,7 +35,7 @@ func main() {
 		cfgPath = "data/cfg.yml"
 	}
 
-	metaStore, err := openStore(cfgPath)
+	metaStore, encKey, err := openStore(cfgPath)
 	if err != nil {
 		fatal("打开存储失败", err)
 	}
@@ -46,7 +46,7 @@ func main() {
 
 	switch cmd {
 	case "keygen":
-		runKeygen(metaStore, args)
+		runKeygen(metaStore, encKey, args)
 	case "list":
 		runList(metaStore, args)
 	case "revoke":
@@ -81,21 +81,49 @@ func usage() {
 `)
 }
 
-// openStore 根据 cfg.yml 打开元数据存储。
-func openStore(cfgPath string) (store.MetaStore, error) {
+// openStore 根据 cfg.yml 打开元数据存储，并返回 API Key 加密密钥。
+func openStore(cfgPath string) (store.MetaStore, []byte, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+
+	// 解析加密密钥：优先用配置，没有则自动生成（仅本次进程有效）。
+	encKey, err := resolveEncKey(cfg.Auth.EncryptionKey)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	switch cfg.Store.Backend {
 	case "mysql":
 		if cfg.MySQL.DSN == "" {
-			return nil, fmt.Errorf("store.backend=mysql 但 mysql.dsn 为空")
+			return nil, nil, fmt.Errorf("store.backend=mysql 但 mysql.dsn 为空")
 		}
-		return store.NewMySQLStore(cfg.MySQL.DSN)
+		ms, err := store.NewMySQLStore(cfg.MySQL.DSN)
+		if err != nil {
+			return nil, nil, err
+		}
+		return ms, encKey, nil
 	default:
-		return store.NewSQLiteStore("data/cfg.db")
+		ss, err := store.NewSQLiteStore("data/cfg.db")
+		if err != nil {
+			return nil, nil, err
+		}
+		return ss, encKey, nil
 	}
+}
+
+// resolveEncKey 从配置解析加密密钥；为空则生成临时密钥（会警告，仅本次进程有效）。
+func resolveEncKey(hexKey string) ([]byte, error) {
+	if hexKey != "" {
+		return auth.DecodeEncryptionKey(hexKey)
+	}
+	k, err := auth.NewEncryptionKey()
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintln(os.Stderr, "警告: 未配置 auth.encryption_key，本次使用临时密钥；请写入 cfg.yml 持久化")
+	return auth.DecodeEncryptionKey(k)
 }
 
 // parseArgs 将 -flag value 形式的参数解析为 map。
@@ -116,7 +144,7 @@ func parseArgs(argv []string) map[string]string {
 	return m
 }
 
-func runKeygen(metaStore store.MetaStore, args map[string]string) {
+func runKeygen(metaStore store.MetaStore, encKey []byte, args map[string]string) {
 	uid := args["uid"]
 	if uid == "" {
 		fatal("缺少 -uid", nil)
@@ -129,12 +157,18 @@ func runKeygen(metaStore store.MetaStore, args map[string]string) {
 		fatal("生成 key 失败", err)
 	}
 
+	encrypted, err := auth.EncryptKey(plain, encKey)
+	if err != nil {
+		fatal("加密 key 失败", err)
+	}
+
 	key := &model.APIKey{
-		UID:       uid,
-		Name:      name,
-		KeyHash:   hash,
-		KeyPrefix: auth.Prefix(plain),
-		IsAdmin:   isAdmin,
+		UID:          uid,
+		Name:         name,
+		KeyHash:      hash,
+		KeyEncrypted: encrypted,
+		KeyPrefix:    auth.Prefix(plain),
+		IsAdmin:      isAdmin,
 	}
 	id, err := metaStore.CreateAPIKey(key)
 	if err != nil {
@@ -147,7 +181,7 @@ func runKeygen(metaStore store.MetaStore, args map[string]string) {
 		"name":       name,
 		"is_admin":   isAdmin,
 		"api_key":    plain,
-		"note":       "明文仅显示这一次，请妥善保存",
+		"note":       "已加密存储，可在网页控制台随时查看明文",
 		"usage":      "Authorization: Bearer " + plain,
 		"key_prefix": key.KeyPrefix,
 	}

@@ -82,6 +82,7 @@ func (s *MySQLStore) migrate() error {
 			uid VARCHAR(255) NOT NULL DEFAULT '',
 			name VARCHAR(255) NOT NULL DEFAULT '',
 			key_hash VARCHAR(64) NOT NULL,
+			key_encrypted TEXT NOT NULL,
 			key_prefix VARCHAR(64) NOT NULL DEFAULT '',
 			revoked TINYINT NOT NULL DEFAULT 0,
 			is_admin TINYINT NOT NULL DEFAULT 0,
@@ -258,7 +259,7 @@ func (s *MySQLStore) CheckFileMD5Exists(vdbID int64, md5 string) (*model.VdbFile
 // API Key CRUD
 // ============================================================
 
-// CreateAPIKey 创建 API Key 记录（存哈希，不存明文）。
+// CreateAPIKey 创建 API Key 记录（存哈希 + AES 密文，不存明文）。
 func (s *MySQLStore) CreateAPIKey(key *model.APIKey) (int64, error) {
 	revoked := 0
 	if key.Revoked {
@@ -269,8 +270,8 @@ func (s *MySQLStore) CreateAPIKey(key *model.APIKey) (int64, error) {
 		isAdmin = 1
 	}
 	result, err := s.db.Exec(
-		`INSERT INTO api_keys (uid, name, key_hash, key_prefix, revoked, is_admin) VALUES (?, ?, ?, ?, ?, ?)`,
-		key.UID, key.Name, key.KeyHash, key.KeyPrefix, revoked, isAdmin,
+		`INSERT INTO api_keys (uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		key.UID, key.Name, key.KeyHash, key.KeyEncrypted, key.KeyPrefix, revoked, isAdmin,
 	)
 	if err != nil {
 		return 0, err
@@ -281,15 +282,27 @@ func (s *MySQLStore) CreateAPIKey(key *model.APIKey) (int64, error) {
 // GetAPIKeyByHash 根据 sha256 哈希查询 API Key（校验用）。
 func (s *MySQLStore) GetAPIKeyByHash(hash string) (*model.APIKey, error) {
 	row := s.db.QueryRow(
-		`SELECT id, uid, name, key_hash, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE key_hash = ?`, hash,
+		`SELECT id, uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE key_hash = ?`, hash,
 	)
 	return scanAPIKey(row)
 }
 
-// ListAPIKeys 列出指定用户的所有 API Key（不含哈希）。
+// GetAPIKeyByID 根据 ID 查询 API Key（查看明文用）。
+func (s *MySQLStore) GetAPIKeyByID(id int64) (*model.APIKey, error) {
+	row := s.db.QueryRow(
+		`SELECT id, uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE id = ?`, id,
+	)
+	k, err := scanAPIKey(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return k, err
+}
+
+// ListAPIKeys 列出指定用户的所有 API Key（含密文，不含哈希）。
 func (s *MySQLStore) ListAPIKeys(uid string) ([]model.APIKey, error) {
 	rows, err := s.db.Query(
-		`SELECT id, uid, name, key_hash, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE uid = ? ORDER BY created_at DESC`, uid,
+		`SELECT id, uid, name, key_hash, key_encrypted, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE uid = ? ORDER BY created_at DESC`, uid,
 	)
 	if err != nil {
 		return nil, err

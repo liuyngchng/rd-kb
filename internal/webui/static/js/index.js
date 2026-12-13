@@ -76,12 +76,12 @@
         try {
             currentUser = await api('GET', '/api/web/me');
         } catch (_) {
-            location.href = '/static/login.html';
+            location.href = '/login';
             return;
         }
 
         if (currentUser.must_change_pwd) {
-            location.href = '/static/login.html';
+            location.href = '/login';
             return;
         }
 
@@ -92,7 +92,7 @@
 
     window.doLogout = async function () {
         try { await api('POST', '/api/web/logout'); } catch (_) {}
-        location.href = '/static/login.html';
+        location.href = '/login';
     };
 
     // ---- API Key ----
@@ -109,18 +109,57 @@
                 <tr>
                     <td class="col-seq">${i + 1}</td>
                     <td>${escapeHtml(k.name) || '-'}</td>
-                    <td style="font-family:monospace;">${escapeHtml(k.key_prefix)}…</td>
+                    <td style="font-family:monospace;">
+                        <span id="key-${k.id}">${escapeHtml(k.key_prefix)}…</span>
+                    </td>
                     <td>${k.revoked
                         ? '<span class="badge badge-revoked">已吊销</span>'
                         : '<span class="badge badge-active">有效</span>'}</td>
                     <td class="col-date">${fmtTime(k.created_at)}</td>
-                    <td class="col-action">${k.revoked ? ''
-                        : `<button class="cfg-btn-danger-sm" onclick="revokeKey(${k.id})"><i class="fas fa-ban"></i> 吊销</button>`}</td>
+                    <td class="col-action">
+                        <button class="cfg-btn-sm" onclick="toggleRevealKey(${k.id})" title="查看明文" style="margin-right:6px;">
+                            <i class="fas fa-eye"></i>
+                        </button>
+                        <button class="cfg-btn-sm" onclick="copyKeyText(${k.id})" title="复制明文" style="margin-right:6px;">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                        ${k.revoked ? ''
+                            : `<button class="cfg-btn-danger-sm" onclick="revokeKey(${k.id})"><i class="fas fa-ban"></i></button>`}
+                    </td>
                 </tr>`).join('');
         } catch (e) {
             tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#c62828;">${escapeHtml(e.message)}</td></tr>`;
         }
     }
+
+    // 查看 key 明文（点击眼睛）：第一次点击拉取并显示，再点收起。
+    window.toggleRevealKey = async function (id) {
+        const span = $('key-' + id);
+        if (span.dataset.revealed === '1') {
+            span.textContent = span.dataset.prefix + '…';
+            delete span.dataset.revealed;
+            return;
+        }
+        try {
+            const data = await api('GET', '/api/web/keys/' + id + '/reveal');
+            span.textContent = data.api_key;
+            span.dataset.prefix = data.api_key.slice(0, 12);
+            span.dataset.revealed = '1';
+        } catch (e) {
+            toast(e.message, 'error');
+        }
+    };
+
+    // 复制 key 明文
+    window.copyKeyText = async function (id) {
+        const span = $('key-' + id);
+        try {
+            await navigator.clipboard.writeText(span.textContent);
+            toast('已复制');
+        } catch (_) {
+            toast('复制失败，请手动复制', 'error');
+        }
+    };
 
     window.createKey = async function () {
         const name = $('newKeyName').value.trim();
@@ -216,9 +255,7 @@
                 <tr>
                     <td class="col-seq">${i + 1}</td>
                     <td>${escapeHtml(u.username)}</td>
-                    <td>${u.role === 'admin'
-                        ? '<span class="badge badge-admin">管理员</span>'
-                        : '<span class="badge badge-user">普通用户</span>'}</td>
+                    <td>${u.role === 'admin' ? '管理员' : '普通用户'}</td>
                     <td class="col-date">${fmtTime(u.created_at)}</td>
                     <td class="col-action">
                         ${u.username === 'admin' ? ''

@@ -37,6 +37,7 @@ type MetaStore interface {
 
 	CreateAPIKey(key *model.APIKey) (int64, error)
 	GetAPIKeyByHash(hash string) (*model.APIKey, error)
+	GetAPIKeyByID(id int64) (*model.APIKey, error)
 	ListAPIKeys(uid string) ([]model.APIKey, error)
 	RevokeAPIKey(id int64, uid string) error
 

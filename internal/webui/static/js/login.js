@@ -28,7 +28,7 @@
                 if (me.must_change_pwd) {
                     $('forcePwdModal').style.display = 'flex';
                 } else {
-                    location.href = '/static/index.html';
+                    location.href = '/';
                 }
             }
         } catch (_) {}
@@ -57,7 +57,7 @@
         if (data.must_change_pwd) {
             $('forcePwdModal').style.display = 'flex';
         } else {
-            location.href = '/static/index.html';
+            location.href = '/';
         }
     });
 
@@ -94,6 +94,6 @@
             return;
         }
 
-        location.href = '/static/index.html';
+        location.href = '/';
     });
 })();

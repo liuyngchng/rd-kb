@@ -26,6 +26,11 @@ type AuthConfig struct {
 	// APIKey 静态 API Key。配置后所有 /api/v1/* 接口需携带
 	// Authorization: Bearer <key> 或 X-API-Key: <key>；留空则免认证。
 	APIKey string `yaml:"api_key"`
+
+	// EncryptionKey 用于加密存储用户 API Key 明文的 AES-256 密钥（64 位十六进制）。
+	// 首次启动时可留空，服务会自动生成并提示写入 cfg.yml；之后需保持不变，
+	// 否则历史 key 无法解密查看明文。
+	EncryptionKey string `yaml:"encryption_key"`
 }
 
 // StoreConfig 元数据存储配置
@@ -152,16 +157,19 @@ type VdbRetrievalRequest struct {
 // API Key 相关
 // ============================================================
 
-// APIKey 用户 API Key 元数据（不存明文，只存哈希）。
+// APIKey 用户 API Key 元数据。
+// 明文不直接入库：KeyHash 存 sha256 哈希（校验用），KeyEncrypted 存 AES-256-GCM 密文
+// （用于随时查看明文），解密密钥在 cfg.yml 的 auth.encryption_key。
 type APIKey struct {
-	ID        int64     `json:"id"`
-	UID       string    `json:"uid"`
-	Name      string    `json:"name"` // 备注名，如 "workbuddy-alice"
-	KeyHash   string    `json:"-"`    // sha256 哈希，不对外暴露
-	KeyPrefix string    `json:"key_prefix"` // 明文前缀（签发时记录，用于列表展示识别）
-	Revoked   bool      `json:"revoked"`
-	IsAdmin   bool      `json:"is_admin"` // 管理员 key 可建库/删库/上传；普通 key 只能检索
-	CreatedAt time.Time `json:"created_at"`
+	ID           int64     `json:"id"`
+	UID          string    `json:"uid"`
+	Name         string    `json:"name"`       // 备注名，如 "workbuddy-alice"
+	KeyHash      string    `json:"-"`          // sha256 哈希，不对外暴露
+	KeyEncrypted string    `json:"-"`          // AES-GCM 密文，不对外暴露
+	KeyPrefix    string    `json:"key_prefix"` // 明文前缀（签发时记录，用于列表展示识别）
+	Revoked      bool      `json:"revoked"`
+	IsAdmin      bool      `json:"is_admin"` // 管理员 key 可建库/删库/上传；普通 key 只能检索
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // ============================================================

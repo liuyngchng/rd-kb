@@ -21,3 +21,8 @@ func StaticFS() http.FileSystem {
 	}
 	return http.FS(sub)
 }
+
+// Page 返回指定 HTML 页面的内容（如 login.html / index.html）。
+func Page(name string) ([]byte, error) {
+	return staticFS.ReadFile("static/" + name)
+}

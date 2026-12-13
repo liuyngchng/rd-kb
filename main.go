@@ -76,7 +76,30 @@ func main() {
 
 	// 网页会话存储 + 后台 handler
 	sessions := auth.NewSessionStore()
-	web := handler.NewWebHandler(cfg, metaStore, sessions)
+
+	// API Key 加密密钥：优先用 cfg.yml 里的，没有则自动生成并提示写入。
+	var encKey []byte
+	if cfg.Auth.EncryptionKey != "" {
+		k, err := auth.DecodeEncryptionKey(cfg.Auth.EncryptionKey)
+		if err != nil {
+			slog.Error("main_invalid_encryption_key", "error", err)
+			os.Exit(1)
+		}
+		encKey = k
+	} else {
+		hexKey, err := auth.NewEncryptionKey()
+		if err != nil {
+			slog.Error("main_generate_encryption_key_failed", "error", err)
+			os.Exit(1)
+		}
+		encKey, _ = auth.DecodeEncryptionKey(hexKey)
+		slog.Warn("main_auto_generated_encryption_key",
+			"note", "cfg.yml 未配置 auth.encryption_key，已自动生成临时密钥；请写入配置持久化，否则重启后历史 key 无法解密",
+			"auth.encryption_key", hexKey,
+		)
+	}
+
+	web := handler.NewWebHandler(cfg, metaStore, sessions, encKey)
 
 	if !cfg.Server.Debug {
 		gin.SetMode(gin.ReleaseMode)
@@ -88,9 +111,13 @@ func main() {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
-	// 静态资源（登录页/管理页/CSS/JS/字体）
+	// 静态资源（css/js/fonts）
 	staticFS := webui.StaticFS()
 	r.StaticFS("/static", staticFS)
+
+	// 页面入口：干净路径，不带 /static 和 .html
+	r.GET("/login", servePage("login.html"))
+	r.GET("/", servePage("index.html"))
 
 	// ============================================================
 	// 网页后台 API（Session Cookie 认证）
@@ -111,6 +138,7 @@ func main() {
 			// 用户自己的 API Key
 			authed.GET("/keys", web.ListKeys)
 			authed.POST("/keys", web.CreateKey)
+			authed.GET("/keys/:id/reveal", web.RevealKey)
 			authed.DELETE("/keys/:id", web.RevokeKey)
 			authed.POST("/mcp-config", web.McpConfig)
 
@@ -125,11 +153,6 @@ func main() {
 			}
 		}
 	}
-
-	// 根路径 → 登录页（或已登录跳转管理页，由前端判断）
-	r.GET("/", func(c *gin.Context) {
-		c.Redirect(http.StatusFound, "/static/login.html")
-	})
 
 	api := r.Group("/api/v1")
 	api.Use(handler.ApiKeyAuth(cfg, metaStore))
@@ -176,5 +199,17 @@ func main() {
 	if err := r.Run(addr); err != nil {
 		slog.Error("main_server_start_failed", "error", err)
 		os.Exit(1)
+	}
+}
+
+// servePage 返回嵌入的 HTML 页面，用于干净的入口路径（/login、/）。
+func servePage(name string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		content, err := webui.Page(name)
+		if err != nil {
+			c.String(http.StatusNotFound, "页面不存在")
+			return
+		}
+		c.Data(http.StatusOK, "text/html; charset=utf-8", content)
 	}
 }

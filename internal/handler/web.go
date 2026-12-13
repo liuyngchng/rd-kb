@@ -24,11 +24,12 @@ type WebHandler struct {
 	cfg      *model.Config
 	store    store.MetaStore
 	sessions *auth.SessionStore
+	encKey   []byte // AES-256 密钥，用于加解密 API Key 明文
 }
 
 // NewWebHandler 创建网页后台处理器。
-func NewWebHandler(cfg *model.Config, metaStore store.MetaStore, sessions *auth.SessionStore) *WebHandler {
-	return &WebHandler{cfg: cfg, store: metaStore, sessions: sessions}
+func NewWebHandler(cfg *model.Config, metaStore store.MetaStore, sessions *auth.SessionStore, encKey []byte) *WebHandler {
+	return &WebHandler{cfg: cfg, store: metaStore, sessions: sessions, encKey: encKey}
 }
 
 // currentUser 返回当前会话用户；未登录返回 nil。
@@ -375,13 +376,21 @@ func (h *WebHandler) CreateKey(c *gin.Context) {
 		return
 	}
 
+	encrypted, err := auth.EncryptKey(plain, h.encKey)
+	if err != nil {
+		slog.Error("web_api_key_encrypt_failed", "uid", uid, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "加密 key 失败"})
+		return
+	}
+
 	// 用户在网页签发的 key 都是普通 key（只能检索），不给管理权限。
 	key := &model.APIKey{
-		UID:       uid,
-		Name:      req.Name,
-		KeyHash:   hash,
-		KeyPrefix: auth.Prefix(plain),
-		IsAdmin:   false,
+		UID:          uid,
+		Name:         req.Name,
+		KeyHash:      hash,
+		KeyEncrypted: encrypted,
+		KeyPrefix:    auth.Prefix(plain),
+		IsAdmin:      false,
 	}
 	id, err := h.store.CreateAPIKey(key)
 	if err != nil {
@@ -390,14 +399,42 @@ func (h *WebHandler) CreateKey(c *gin.Context) {
 	}
 
 	slog.Info("web_api_key_created", "uid", uid, "key_id", id, "name", req.Name)
-	// 明文只在创建时返回一次
 	c.JSON(http.StatusOK, gin.H{
 		"id":         id,
 		"name":       req.Name,
 		"key_prefix": key.KeyPrefix,
 		"api_key":    plain,
-		"note":       "明文仅显示这一次，请妥善保存",
+		"note":       "已加密存储，可随时在列表中点击眼睛图标查看",
 	})
+}
+
+// RevealKey GET /api/web/keys/:id/reveal 返回 API Key 明文（从密文解密）。
+func (h *WebHandler) RevealKey(c *gin.Context) {
+	uid := auth.GetIdentity(c).UID
+	id := parseID(c.Param("id"))
+	if id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 key ID"})
+		return
+	}
+
+	key, err := h.store.GetAPIKeyByID(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if key == nil || key.UID != uid {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Key 不存在"})
+		return
+	}
+
+	plain, err := auth.DecryptKey(key.KeyEncrypted, h.encKey)
+	if err != nil {
+		slog.Error("web_api_key_decrypt_failed", "uid", uid, "key_id", id, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "解密失败，可能加密密钥已变更"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"api_key": plain})
 }
 
 // RevokeKey DELETE /api/web/keys/:id
