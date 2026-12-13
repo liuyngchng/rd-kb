@@ -77,5 +77,5 @@ echo ""
 echo "容器 $CONTAINER 已启动"
 docker ps | grep "$CONTAINER" || true
 echo ""
-echo "健康检查: curl http://localhost:$PORT/health"
+echo "健康检查: curl -k https://localhost:$PORT/health"
 echo "查看日志: docker logs -f $CONTAINER"

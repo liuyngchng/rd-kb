@@ -491,7 +491,7 @@ func (h *WebHandler) McpConfig(c *gin.Context) {
 		return
 	}
 
-	baseURL := baseURLFromRequest(c)
+	baseURL := h.baseURLFromRequest(c)
 	mcpURL := baseURL + "/mcp"
 
 	cfg := map[string]any{
@@ -530,8 +530,10 @@ func parseID(s string) int64 {
 	return n
 }
 
-// baseURLFromRequest 根据请求 Host 推断服务基地址（优先 X-Forwarded-Proto/Host，其次 Host）。
-func baseURLFromRequest(c *gin.Context) string {
+// baseURLFromRequest 根据请求推断服务基地址。
+// 优先 X-Forwarded-Proto/Host（反代场景），其次请求 TLS 状态。
+// Docker HTTPS 部署时请求本身走 TLS，c.Request.TLS 非空，MCP 配置 URL 即 https。
+func (h *WebHandler) baseURLFromRequest(c *gin.Context) string {
 	scheme := "http"
 	if c.GetHeader("X-Forwarded-Proto") != "" {
 		scheme = c.GetHeader("X-Forwarded-Proto")

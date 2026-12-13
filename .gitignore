@@ -7,7 +7,7 @@ cfg.yml
 # 运行时生成的数据（统一在 data/ 下）
 # ============================================================
 # data/ 目录本身及其中的 cfg.yml.template 提交到 git，
-# 本地配置与运行时数据不提交。
+# 本地配置、运行时数据、自签名证书不提交。
 /data/cfg.yml
 /data/cfg.db
 /data/cfg.db-wal
@@ -15,6 +15,7 @@ cfg.yml
 /data/vdb/
 /data/upload_doc/
 /data/log/
+/data/tls/
 
 # 兼容历史遗留的根目录数据文件
 cfg.yml
@@ -43,9 +44,6 @@ rd-kb-deploy-config.*.tar.gz
 rd-kb-release/
 rd-kb-release-*.tar
 rd-kb-release-*.tar.gz
-
-# 部署数据目录（deploy.sh 生成）
-data/
 
 # ============================================================
 # 编辑器 / 系统残留

@@ -197,11 +197,37 @@ func main() {
 	}()
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
-	slog.Info("main_server_started", "addr", addr, "url", fmt.Sprintf("http://localhost%s", addr))
+
+	// 是否启用 HTTPS：证书文件存在（Docker 镜像内置）则走 HTTPS，否则 HTTP（本地开发）。
+	// 证书路径固定，不进 cfg.yml。
+	if fileExists(tlsCertPath) && fileExists(tlsKeyPath) {
+		scheme := "https"
+		slog.Info("main_server_started", "addr", addr, "url", fmt.Sprintf("%s://localhost%s", scheme, addr))
+		if err := r.RunTLS(addr, tlsCertPath, tlsKeyPath); err != nil {
+			slog.Error("main_server_start_failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	scheme := "http"
+	slog.Info("main_server_started", "addr", addr, "url", fmt.Sprintf("%s://localhost%s", scheme, addr))
 	if err := r.Run(addr); err != nil {
 		slog.Error("main_server_start_failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+// TLS 证书路径：Docker 镜像内置（build.sh 生成并打进镜像），本地不存在则走 HTTP。
+const (
+	tlsCertPath = "/opt/rd-kb/certs/server.crt"
+	tlsKeyPath  = "/opt/rd-kb/certs/server.key"
+)
+
+// fileExists 判断文件是否存在且非目录。
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // servePage 返回嵌入的 HTML 页面，用于干净的入口路径（/login、/）。

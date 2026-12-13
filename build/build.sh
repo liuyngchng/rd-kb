@@ -67,6 +67,30 @@ export GOTOOLCHAIN
 
 cd "$PROJECT_ROOT"
 
+# ── Step 0: 生成自签名 HTTPS 证书（Docker 部署用，本地不提交 git）──
+TLS_DIR="$PROJECT_ROOT/data/tls"
+TLS_CERT="$TLS_DIR/server.crt"
+TLS_KEY="$TLS_DIR/server.key"
+
+if [[ -f "$TLS_CERT" && -f "$TLS_KEY" ]]; then
+  echo "[tls] 已存在自签名证书，直接复用: $TLS_DIR"
+else
+  if ! command -v openssl &>/dev/null; then
+    echo "[ERR] openssl 未安装，无法生成自签名证书" >&2
+    exit 1
+  fi
+  mkdir -p "$TLS_DIR"
+  echo "[tls] 生成自签名证书: $TLS_DIR"
+  openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout "$TLS_KEY" \
+    -out "$TLS_CERT" \
+    -days 3650 \
+    -subj "/CN=localhost" \
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+    >/dev/null 2>&1
+  echo "[tls] 证书生成完成（CN=localhost, SAN=localhost/127.0.0.1，有效期 10 年）"
+fi
+
 # ── Step 1: 本地静态编译 ────────────────────────────────────────
 # 删除旧二进制，防止残留非静态产物混入
 rm -f "$BINARY"
@@ -104,7 +128,10 @@ cp "$PROJECT_ROOT/$BINARY" "$BUILD_DIR/"
 cp "$SCRIPT_DIR/Dockerfile" "$BUILD_DIR/"
 cp "$PROJECT_ROOT/data/cfg.yml.template" "$BUILD_DIR/cfg.yml.template"
 
-# vdb / upload_doc / log 是运行时生成目录，Dockerfile 已用 mkdir 创建，无需拷贝源目录。
+# 拷贝自签名证书（打进镜像 /opt/rd-kb/certs/，Docker 启动为 HTTPS）
+mkdir -p "$BUILD_DIR/certs"
+cp "$TLS_CERT" "$BUILD_DIR/certs/server.crt"
+cp "$TLS_KEY" "$BUILD_DIR/certs/server.key"
 
 # ── Step 3: 构建镜像 ────────────────────────────────────────────
 echo ""

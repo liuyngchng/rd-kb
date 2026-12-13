@@ -67,5 +67,5 @@ echo "容器 $CONTAINER 已启动（host 网络模式）"
 docker ps | grep "$CONTAINER" || true
 echo ""
 echo "访问地址（端口由 data/cfg.yml 的 server.port 决定，默认 20004）:"
-echo "  curl http://localhost:20004/health"
+echo "  curl -k https://localhost:20004/health"
 echo "查看日志: docker logs -f $CONTAINER"
