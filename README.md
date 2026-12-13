@@ -6,7 +6,7 @@
 
 ## 特性
 
-- 知识库 CRUD（私有 / 公开 / 默认库）
+- 知识库 CRUD（统一共享池，无公开/私有概念）
 - 文档上传与后台处理：`txt / md / pdf / docx / xlsx`
 - 文本智能切分（段落 → 句子 → 固定步长兜底，支持 overlap）
 - 三种向量后端：
@@ -15,24 +15,29 @@
   - `qdrant` — 远程 Qdrant（**支持 dense + sparse 混合检索**）
 - 混合检索：dense 语义向量 + sparse 关键词向量，RRF 融合
 - 可选 rerank 重排序（结构化检索接口强制要求）
+- 每用户 API Key + 管理员角色（普通 key 检索，管理员 key 可管理）
 
 ## 目录结构
 
 ```
 rd-kb/
-├── main.go               # HTTP 服务入口 + 路由
+├── main.go               # HTTP 服务入口 + 路由（含 /mcp streamable HTTP 端点）
 ├── cmd/mcp/              # MCP server（stdio，JSON-RPC 2.0）
+├── cmd/admin/            # 运维 CLI（签发/吊销/列出用户 API Key）
+├── cmd/importer/         # 批量导入 CLI（目录 / 数据库 → 服务端上传）
 ├── build/                # Docker 打包（Dockerfile + build.sh）
 ├── cfg.yml.template      # 配置模板
 ├── go.mod / go.sum
 └── internal/
     ├── config/           # YAML 配置加载
+    ├── auth/             # API Key 生成/哈希校验 + 连接层身份传递
+    ├── mcp/              # MCP 核心（JSON-RPC dispatch，stdio/HTTP 共用）
     ├── embedding/        # Embedding 客户端（OpenAI 兼容）
     ├── rerank/           # Rerank 客户端（OpenAI/Cohere 兼容）
     ├── sparse/           # 中文分词 + sparse 向量生成
     ├── vdb/              # 向量存储后端（local/milvus/qdrant）
     ├── kb/               # 知识库管理器（切分/入库/检索/worker）
-    ├── store/            # 元数据存储（SQLite/MySQL）
+    ├── store/            # 元数据存储（SQLite/MySQL，含 api_keys 表）
     ├── redis/            # 分布式文件处理锁（集群场景，当前未启用）
     ├── model/            # 领域类型
     ├── handler/          # HTTP API（含 API Key 认证）
@@ -90,64 +95,95 @@ go build -o rd-kb .
 
 SQLite 元数据（`cfg.db`）与本地向量数据（`./vdb/`）会在首次启动时自动创建。
 
+## 云端部署（Qdrant + MySQL + S3）
+
+云端多用户场景推荐配置：向量走 Qdrant、元数据走 MySQL、文件走对象存储（S3/MinIO），
+避免容器重启丢数据，并支持水平扩展。
+
+```yaml
+store:
+  backend: "mysql"
+mysql:
+  dsn: "user:pass@tcp(db-host:3306)/rd_kb?charset=utf8mb4&parseTime=True&loc=Local"
+
+vector:
+  backend: "qdrant"
+qdrant:
+  host: "your-qdrant-host"
+  port: 6334          # gRPC 端口
+  api_key: "..."
+  use_tls: true
+
+oss:
+  type: "minio"       # minio / s3 / aliyun
+  endpoint: "your-oss-endpoint"
+  access_key: "..."
+  secret_key: "..."
+  bucket: "rd-kb"
+
+auth:
+  api_key: ""         # 留空启用「每用户 API Key」模式
+```
+
+用 `rd-kb-admin`（或直接连同一 MySQL）签发每个用户的 key；桌面智能体通过 `/mcp` 端点 + Bearer key 接入。
+
 ## API
 
-所有接口以 `X-UID` 请求头标识调用方（缺省为 `default`）。向量后端为 Qdrant 时，检索自动走 dense + sparse 混合检索；local / milvus 走纯 dense。
+知识库为**统一共享池**：所有认证用户可检索全部知识库，不存在公开/私有、归属过滤。
+`X-UID` 头仅用于审计（无 key 时也可用它指定身份，便于内网开发）。
 
 ### API Key 认证（云端第三方接入）
 
-`cfg.yml` 的 `auth.api_key` 配置后，所有 `/api/v1/*` 接口需携带密钥（留空则免认证，适合本地/内网）：
+两种模式：
 
-```yaml
-auth:
-  api_key: "your-secret-key"
-```
+1. **静态 key**（`auth.api_key` 非空）：所有请求用同一个 key，身份走 `X-UID` 头（兼容旧用法，视为管理员）。
+2. **每用户 key**（`auth.api_key` 留空，推荐）：用 `rd-kb-admin keygen` 为每个用户签发独立 key，身份与角色由 key 绑定到连接层。
 
-请求时二选一：
+请求时二选一携带：
 
 ```bash
-# 方式一：Authorization Bearer
-curl -H 'Authorization: Bearer your-secret-key' ...
+# 方式一：Authorization Bearer（推荐）
+curl -H 'Authorization: Bearer <key>' ...
 
 # 方式二：X-API-Key 头
-curl -H 'X-API-Key: your-secret-key' ...
+curl -H 'X-API-Key: <key>' ...
 ```
+
+**管理员角色**：普通 key 只能检索；建库/删库/上传/删文件需要管理员 key（`rd-kb-admin keygen -admin`）。
 
 ### 知识库管理
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| `GET` | `/api/v1/vdb` | 我的知识库列表 |
-| `GET` | `/api/v1/vdb/pub` | 公开知识库列表 |
-| `POST` | `/api/v1/vdb` | 创建知识库 |
-| `DELETE` | `/api/v1/vdb?id=` | 删除知识库 |
-| `PUT` | `/api/v1/vdb/default?id=` | 设为默认库 |
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| `GET` | `/api/v1/vdb` | 所有知识库列表 | 所有认证用户 |
+| `POST` | `/api/v1/vdb` | 创建知识库 | 管理员 |
+| `DELETE` | `/api/v1/vdb?id=` | 删除知识库 | 管理员 |
 
 创建知识库：
 
 ```bash
 curl -X POST http://localhost:20004/api/v1/vdb \
   -H 'Content-Type: application/json' \
-  -H 'X-UID: alice' \
-  -d '{"name":"产品文档","is_public":false}'
+  -H 'Authorization: Bearer <admin-key>' \
+  -d '{"name":"产品文档"}'
 ```
 
 ### 文件管理
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| `GET` | `/api/v1/vdb/files?id=` | 知识库文件列表 |
-| `POST` | `/api/v1/vdb/upload?id=` | 上传文件（multipart `file`） |
-| `GET` | `/api/v1/vdb/file/progress?file_id=` | 处理进度 |
-| `GET` | `/api/v1/vdb/file/chunks?file_id=` | 文件分块 |
-| `GET` | `/api/v1/vdb/file/download?file_id=` | 下载文件 |
-| `DELETE` | `/api/v1/vdb/file?file_id=` | 删除文件 |
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| `GET` | `/api/v1/vdb/files?id=` | 知识库文件列表 | 所有认证用户 |
+| `POST` | `/api/v1/vdb/upload?id=` | 上传文件（multipart `file`） | 管理员 |
+| `GET` | `/api/v1/vdb/file/progress?file_id=` | 处理进度 | 所有认证用户 |
+| `GET` | `/api/v1/vdb/file/chunks?file_id=` | 文件分块 | 所有认证用户 |
+| `GET` | `/api/v1/vdb/file/download?file_id=` | 下载文件 | 所有认证用户 |
+| `DELETE` | `/api/v1/vdb/file?file_id=` | 删除文件 | 管理员 |
 
 上传文件（后台异步处理入库）：
 
 ```bash
 curl -X POST "http://localhost:20004/api/v1/vdb/upload?id=1" \
-  -H 'X-UID: alice' \
+  -H 'Authorization: Bearer <admin-key>' \
   -F 'file=@/path/to/doc.pdf'
 ```
 
@@ -163,7 +199,7 @@ curl -X POST "http://localhost:20004/api/v1/vdb/upload?id=1" \
 ```bash
 curl -X POST http://localhost:20004/api/v1/vdb/search \
   -H 'Content-Type: application/json' \
-  -H 'X-UID: alice' \
+  -H 'Authorization: Bearer <key>' \
   -d '{"query":"燃气费怎么算","vdb_ids":[1,2]}'
 ```
 
@@ -172,7 +208,7 @@ curl -X POST http://localhost:20004/api/v1/vdb/search \
 ```bash
 curl -X POST http://localhost:20004/api/v1/vdb/retrieval \
   -H 'Content-Type: application/json' \
-  -H 'X-UID: alice' \
+  -H 'Authorization: Bearer <key>' \
   -d '{"query":"燃气费怎么算","vdb_ids":[1],"top_k":5,"score_threshold":0.1}'
 ```
 
@@ -196,7 +232,7 @@ curl -X POST http://localhost:20004/api/v1/vdb/retrieval \
 
 请求体字段说明：
 
-- `vdb_ids` / `vdb_id`：二选一；都为空则检索所有可访问知识库
+- `vdb_ids` / `vdb_id`：二选一；都为空则检索所有知识库（统一共享池）
 - `top_k`：可选，覆盖默认值（默认 3）
 - `score_threshold`：可选，覆盖默认值（默认 0.1）
 
@@ -244,7 +280,38 @@ cd build && ./deploy.sh
 
 ## MCP server
 
-提供 stdio 方式的 MCP server，供 Claude Desktop / Cline 等智能体客户端接入。
+提供两种 MCP 接入方式，供 Claude Desktop / Cline / workbuddy 等智能体客户端接入：
+
+### 方式一：streamable HTTP（推荐，适合云端中心化服务）
+
+主服务在 `/mcp` 暴露 MCP streamable HTTP 端点（与 `/api/v1/*` 共用 API Key 认证）。
+适合 workbuddy 这类「多台桌面机连一个云端知识库」的场景——客户端只需填一个 URL + token。
+
+先用 `rd-kb-admin keygen` 为每个用户签发独立 API Key（普通 key 只能检索；管理员加 `-admin`）：
+
+```bash
+go build -o rd-kb-admin ./cmd/admin
+./rd-kb-admin keygen -uid alice -name workbuddy-alice
+# 输出 api_key 字段（明文仅显示一次）
+```
+
+注册到 MCP 客户端（streamable HTTP 配置示例）：
+
+```json
+{
+  "mcpServers": {
+    "rd-kb": {
+      "type": "http",
+      "url": "https://your-host/mcp",
+      "headers": { "Authorization": "Bearer <alice 的 api_key>" }
+    }
+  }
+}
+```
+
+> 字段名 `type`/`url`/`headers` 是 MCP 通用约定，workbuddy 具体入口以其文档为准；核心是 **URL + Authorization Bearer key**。
+
+### 方式二：stdio（本地进程）
 
 ```bash
 go build -o rd-kb-mcp ./cmd/mcp
@@ -257,21 +324,44 @@ go build -o rd-kb-mcp ./cmd/mcp
   "mcpServers": {
     "rd-kb": {
       "command": "/path/to/rd-kb-mcp",
-      "env": { "RD_KB_CFG": "/path/to/cfg.yml" }
+      "env": { "RD_KB_CFG": "/path/to/cfg.yml", "RD_KB_UID": "alice" }
     }
   }
 }
 ```
 
-暴露三个工具：
+### 暴露的工具
 
 | 工具 | 说明 |
 |------|------|
-| `kb_list` | 列出可访问知识库（id + name） |
+| `kb_list` | 列出所有知识库（id + name，统一共享池） |
 | `kb_search` | 检索并返回拼接后的上下文（供 LLM 直接引用） |
 | `kb_retrieval` | 结构化检索（chunk 级，含分数/归属，需配置 rerank） |
 
-日志写 stderr，stdout 仅输出 JSON-RPC 消息。配置路径通过环境变量 `RD_KB_CFG` 指定（默认 `cfg.yml`）。
+> 身份（uid）在**连接层**绑定（HTTP 由 API Key 解析，stdio 由 `RD_KB_UID` 环境变量确定），
+> 工具参数不再接受 `uid`，避免模型自报他人身份越权。
+> 知识库为共享池，所有认证用户看到的列表一致；`uid` 仅用于审计。
+
+日志写 stderr，stdout 仅输出 JSON-RPC 消息。stdio 配置路径通过 `RD_KB_CFG` 指定（默认 `cfg.yml`）。
+
+## 批量导入
+
+批量导入通过 `cmd/importer` 完成（独立 CLI，作为 HTTP 客户端调服务端上传接口，服务端异步入库）。
+
+```bash
+go build -o rd-kb-importer ./cmd/importer
+
+# 目录导入：递归扫描 txt/md/pdf/docx/xlsx
+./rd-kb-importer import-dir -dir ./docs -vdb 1 -base http://localhost:20004 -key <api-key>
+
+# 数据库导入：每行一条文档，主键列做标题，其余列 "列名: 值" 拼接
+./rd-kb-importer import-db -dsn "user:pw@tcp(host:3306)/db" \
+  -sql "SELECT id, title, content FROM docs" -title id \
+  -vdb 1 -base http://localhost:20004 -key <api-key>
+```
+
+- `-key` 传服务端 API Key（推荐，身份随 key 绑定；上传需管理员 key）；无 key 时用 `-uid` 指定 X-UID。
+- `import-db` 目前默认 MySQL 数据源（复用 `go-sql-driver/mysql`），其他库在 `cmd/importer/main.go` 换驱动即可。
 
 ## 配置说明
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"rd-kb/internal/auth"
 	"rd-kb/internal/kb"
 	"rd-kb/internal/model"
 	"rd-kb/internal/store"
@@ -16,7 +17,7 @@ import (
 )
 
 // VdbHandler 知识库管理 API 处理器。
-// 无内置用户体系，通过 X-UID 请求头标识调用方（默认 "default"）。
+// 知识库为统一共享池，无公开/私有概念；身份（uid）由认证中间件绑定，仅用于审计。
 type VdbHandler struct {
 	cfg   *model.Config
 	kbMgr *kb.Manager
@@ -28,30 +29,18 @@ func NewVdbHandler(cfg *model.Config, kbMgr *kb.Manager, metaStore store.MetaSto
 	return &VdbHandler{cfg: cfg, kbMgr: kbMgr, store: metaStore}
 }
 
-// uid 从 X-UID 请求头读取调用方标识。
+// uid 返回连接层身份（由 ApiKeyAuth 中间件写入），缺省 default。
 func (h *VdbHandler) uid(c *gin.Context) string {
-	if v := strings.TrimSpace(c.GetHeader("X-UID")); v != "" {
-		return v
+	id := auth.GetIdentity(c)
+	if id.UID != "" {
+		return id.UID
 	}
 	return "default"
 }
 
-// MyList 获取用户的知识库列表 GET /api/vdb
-func (h *VdbHandler) MyList(c *gin.Context) {
-	list, err := h.kbMgr.GetUserKBs(h.uid(c))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if list == nil {
-		list = []model.VdbInfo{}
-	}
-	c.JSON(http.StatusOK, gin.H{"data": list})
-}
-
-// PubList 获取公开知识库列表 GET /api/vdb/pub
-func (h *VdbHandler) PubList(c *gin.Context) {
-	list, err := h.kbMgr.GetPublicKBs(h.uid(c))
+// List 获取所有知识库列表 GET /api/vdb
+func (h *VdbHandler) List(c *gin.Context) {
+	list, err := h.kbMgr.ListKBs()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -76,17 +65,7 @@ func (h *VdbHandler) FileList(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": files})
 }
 
-// SetDefault 设置默认知识库 PUT /api/vdb/default?id=
-func (h *VdbHandler) SetDefault(c *gin.Context) {
-	vdbID := getQueryIntParam(c, "id")
-	if err := h.kbMgr.SetDefaultKB(vdbID, h.uid(c)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
-}
-
-// Create 创建知识库 POST /api/vdb
+// Create 创建知识库 POST /api/vdb（仅管理员）
 func (h *VdbHandler) Create(c *gin.Context) {
 	var req model.VdbCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -98,7 +77,7 @@ func (h *VdbHandler) Create(c *gin.Context) {
 		return
 	}
 
-	id, err := h.kbMgr.CreateKB(req.Name, h.uid(c), req.IsPublic)
+	id, err := h.kbMgr.CreateKB(req.Name, h.uid(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -107,10 +86,10 @@ func (h *VdbHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "id": id})
 }
 
-// Delete 删除知识库 DELETE /api/vdb?id=
+// Delete 删除知识库 DELETE /api/vdb?id=（仅管理员）
 func (h *VdbHandler) Delete(c *gin.Context) {
 	vdbID := getQueryIntParam(c, "id")
-	if err := h.kbMgr.DeleteKB(vdbID, h.uid(c)); err != nil {
+	if err := h.kbMgr.DeleteKB(vdbID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -227,7 +206,7 @@ func (h *VdbHandler) Retrieval(c *gin.Context) {
 	case req.VdbID > 0:
 		chunks, err = h.kbMgr.RetrieveInKB(req.Query, req.VdbID, topK, scoreThreshold)
 	default:
-		chunks = h.kbMgr.RetrieveAllKBs(req.Query, uid, topK, scoreThreshold)
+		chunks = h.kbMgr.RetrieveAllKBs(req.Query, topK, scoreThreshold)
 	}
 	if err != nil {
 		slog.Error("vdb_retrieval_failed",
@@ -266,7 +245,7 @@ func (h *VdbHandler) Search(c *gin.Context) {
 
 	start := time.Now()
 	if len(req.VdbIDs) > 0 {
-		result, err := h.kbMgr.SearchInKBs(req.Query, req.VdbIDs, uid, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+		result, err := h.kbMgr.SearchInKBs(req.Query, req.VdbIDs, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
 		if err != nil {
 			slog.Error("vdb_search_failed",
 				"uid", uid, "query", req.Query, "vdb_ids", req.VdbIDs,
@@ -284,7 +263,7 @@ func (h *VdbHandler) Search(c *gin.Context) {
 	}
 
 	if req.VdbID > 0 {
-		result, err := h.kbMgr.SearchInKB(req.Query, req.VdbID, uid, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+		result, err := h.kbMgr.SearchInKB(req.Query, req.VdbID, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
 		if err != nil {
 			slog.Error("vdb_search_failed",
 				"uid", uid, "query", req.Query, "vdb_id", req.VdbID,
@@ -301,7 +280,7 @@ func (h *VdbHandler) Search(c *gin.Context) {
 		return
 	}
 
-	result := h.kbMgr.SearchAllKBs(req.Query, uid, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
+	result := h.kbMgr.SearchAllKBs(req.Query, h.cfg.KB.TopK, h.cfg.KB.ScoreThreshold)
 	slog.Info("vdb_search_success",
 		"uid", uid, "query", req.Query, "vdb_ids", "all",
 		"result_len", len(result), "duration_ms", time.Since(start).Milliseconds(),
@@ -322,7 +301,7 @@ func (h *VdbHandler) Chunks(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if finfo == nil || finfo.UID != h.uid(c) {
+	if finfo == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "文件不存在"})
 		return
 	}
@@ -352,7 +331,7 @@ func (h *VdbHandler) Download(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if finfo == nil || finfo.UID != h.uid(c) {
+	if finfo == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "文件不存在"})
 		return
 	}

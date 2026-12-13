@@ -9,14 +9,11 @@ type MetaStore interface {
 	// 知识库 (vdb_info) CRUD
 	// ============================================================
 
-	CreateVdb(name, uid string, isPublic bool) (int64, error)
+	CreateVdb(name, uid string) (int64, error)
 	GetVdbByID(id int64) (*model.VdbInfo, error)
-	GetUserVdbs(uid string) ([]model.VdbInfo, error)
-	GetPublicVdbs(excludeUID string) ([]model.VdbInfo, error)
+	ListVdbs() ([]model.VdbInfo, error)
 	DeleteVdb(id int64) error
-	SetDefaultVdb(id int64, uid string) error
-	CheckVdbNameExists(name, uid string) (bool, error)
-	GetDefaultVdbID(uid string) (int64, error)
+	CheckVdbNameExists(name string) (bool, error)
 
 	// ============================================================
 	// 文件 (vdb_file_info) CRUD
@@ -29,6 +26,15 @@ type MetaStore interface {
 	UpdateFileProgress(id int64, percent float64, info string) error
 	DeleteFile(id int64) error
 	CheckFileMD5Exists(vdbID int64, md5 string) (*model.VdbFileInfo, error)
+
+	// ============================================================
+	// API Key CRUD
+	// ============================================================
+
+	CreateAPIKey(key *model.APIKey) (int64, error)
+	GetAPIKeyByHash(hash string) (*model.APIKey, error)
+	ListAPIKeys(uid string) ([]model.APIKey, error)
+	RevokeAPIKey(id int64, uid string) error
 
 	// ============================================================
 	// 生命周期

@@ -337,9 +337,45 @@ func (s *QdrantStore) DeleteBySource(source string) error {
 	return nil
 }
 
-// ListBySource 根据 source 列出所有 chunks（Qdrant 暂不支持，待后续实现）
+// ListBySource 根据 source 列出所有 chunks（Scroll 分页拉取，按 payload source 过滤）。
 func (s *QdrantStore) ListBySource(source string) ([]model.SearchResult, error) {
-	return nil, nil
+	filter := &qdrant.Filter{
+		Must: []*qdrant.Condition{newMatchCondition("source", source)},
+	}
+	pageSize := uint32(100)
+
+	var results []model.SearchResult
+	var offset *qdrant.PointId
+	for {
+		req := &qdrant.ScrollPoints{
+			CollectionName: s.collectionName,
+			Filter:         filter,
+			Limit:          &pageSize,
+			Offset:         offset,
+			WithPayload: &qdrant.WithPayloadSelector{
+				SelectorOptions: &qdrant.WithPayloadSelector_Enable{Enable: true},
+			},
+		}
+		resp, err := s.pointsClient.Scroll(s.ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("Qdrant 按 source 列出失败: %w", err)
+		}
+
+		for _, pt := range resp.Result {
+			results = append(results, model.SearchResult{
+				ID:      getPayloadString(pt.Payload, "doc_id"),
+				Content: getPayloadString(pt.Payload, "content"),
+				Meta:    map[string]string{"source": getPayloadString(pt.Payload, "source")},
+			})
+		}
+
+		if resp.NextPageOffset == nil {
+			break
+		}
+		offset = resp.NextPageOffset
+	}
+
+	return results, nil
 }
 
 // Purge 清空当前 store 的所有数据

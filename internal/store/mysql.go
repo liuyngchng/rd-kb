@@ -49,15 +49,14 @@ func (s *MySQLStore) Close() error {
 	return s.db.Close()
 }
 
-// migrate 创建知识库相关表结构 (MySQL 语法)
+// migrate 创建知识库相关表结构 (MySQL 语法)。
+// 注意：知识库为统一共享池，无公开/私有、默认库概念，uid 仅用于审计。
 func (s *MySQLStore) migrate() error {
 	schema := `
 		CREATE TABLE IF NOT EXISTS vdb_info (
 			id BIGINT AUTO_INCREMENT PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
 			uid VARCHAR(255) NOT NULL DEFAULT '',
-			is_public TINYINT NOT NULL DEFAULT 0,
-			is_default TINYINT NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			INDEX idx_vdb_info_uid (uid)
@@ -77,6 +76,19 @@ func (s *MySQLStore) migrate() error {
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			INDEX idx_vdb_file_info_vdb_id (vdb_id)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+		CREATE TABLE IF NOT EXISTS api_keys (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			uid VARCHAR(255) NOT NULL DEFAULT '',
+			name VARCHAR(255) NOT NULL DEFAULT '',
+			key_hash VARCHAR(64) NOT NULL,
+			key_prefix VARCHAR(64) NOT NULL DEFAULT '',
+			revoked TINYINT NOT NULL DEFAULT 0,
+			is_admin TINYINT NOT NULL DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE KEY uk_api_keys_key_hash (key_hash),
+			INDEX idx_api_keys_uid (uid)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 		`
 	_, err := s.db.Exec(schema)
 	return err
@@ -86,16 +98,11 @@ func (s *MySQLStore) migrate() error {
 // 知识库 (vdb_info) CRUD
 // ============================================================
 
-// CreateVdb 创建知识库
-func (s *MySQLStore) CreateVdb(name, uid string, isPublic bool) (int64, error) {
-	pubVal := 0
-	if isPublic {
-		pubVal = 1
-	}
-
+// CreateVdb 创建知识库（全局共享池，无归属/公开私有概念）。
+func (s *MySQLStore) CreateVdb(name, uid string) (int64, error) {
 	result, err := s.db.Exec(
-		"INSERT INTO vdb_info (name, uid, is_public) VALUES (?, ?, ?)",
-		name, uid, pubVal,
+		"INSERT INTO vdb_info (name, uid) VALUES (?, ?)",
+		name, uid,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("创建知识库失败: %w", err)
@@ -106,30 +113,15 @@ func (s *MySQLStore) CreateVdb(name, uid string, isPublic bool) (int64, error) {
 // GetVdbByID 根据 ID 获取知识库
 func (s *MySQLStore) GetVdbByID(id int64) (*model.VdbInfo, error) {
 	row := s.db.QueryRow(
-		"SELECT id, name, uid, is_public, is_default, created_at FROM vdb_info WHERE id = ?", id,
+		"SELECT id, name, uid, created_at FROM vdb_info WHERE id = ?", id,
 	)
 	return scanVdbInfo(row)
 }
 
-// GetUserVdbs 获取用户的所有知识库
-func (s *MySQLStore) GetUserVdbs(uid string) ([]model.VdbInfo, error) {
+// ListVdbs 列出所有知识库
+func (s *MySQLStore) ListVdbs() ([]model.VdbInfo, error) {
 	rows, err := s.db.Query(
-		"SELECT id, name, uid, is_public, is_default, created_at FROM vdb_info WHERE uid = ? ORDER BY created_at DESC",
-		uid,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	return scanVdbInfoList(rows)
-}
-
-// GetPublicVdbs 获取所有公开的知识库
-func (s *MySQLStore) GetPublicVdbs(excludeUID string) ([]model.VdbInfo, error) {
-	rows, err := s.db.Query(
-		"SELECT id, name, uid, is_public, is_default, created_at FROM vdb_info WHERE is_public = 1 AND uid != ? ORDER BY created_at DESC",
-		excludeUID,
+		"SELECT id, name, uid, created_at FROM vdb_info ORDER BY created_at DESC",
 	)
 	if err != nil {
 		return nil, err
@@ -157,43 +149,13 @@ func (s *MySQLStore) DeleteVdb(id int64) error {
 	return tx.Commit()
 }
 
-// SetDefaultVdb 设置默认知识库
-func (s *MySQLStore) SetDefaultVdb(id int64, uid string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.Exec("UPDATE vdb_info SET is_default = 0 WHERE uid = ?", uid); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("UPDATE vdb_info SET is_default = 1 WHERE id = ? AND uid = ?", id, uid); err != nil {
-		return err
-	}
-
-	return tx.Commit()
-}
-
-// CheckVdbNameExists 检查知识库名称是否已存在
-func (s *MySQLStore) CheckVdbNameExists(name, uid string) (bool, error) {
+// CheckVdbNameExists 检查知识库名称是否已存在（全局唯一）。
+func (s *MySQLStore) CheckVdbNameExists(name string) (bool, error) {
 	var count int
 	err := s.db.QueryRow(
-		"SELECT COUNT(*) FROM vdb_info WHERE name = ? AND uid = ?", name, uid,
+		"SELECT COUNT(*) FROM vdb_info WHERE name = ?", name,
 	).Scan(&count)
 	return count > 0, err
-}
-
-// GetDefaultVdbID 获取用户的默认知识库 ID
-func (s *MySQLStore) GetDefaultVdbID(uid string) (int64, error) {
-	var id int64
-	err := s.db.QueryRow(
-		"SELECT id FROM vdb_info WHERE uid = ? AND is_default = 1 LIMIT 1", uid,
-	).Scan(&id)
-	if err == sql.ErrNoRows {
-		return 0, nil
-	}
-	return id, err
 }
 
 // ============================================================
@@ -224,16 +186,7 @@ func (s *MySQLStore) GetFilesByVdbID(vdbID int64) ([]model.VdbFileInfo, error) {
 	}
 	defer rows.Close()
 
-	var files []model.VdbFileInfo
-	for rows.Next() {
-		var f model.VdbFileInfo
-		if err := rows.Scan(&f.ID, &f.Name, &f.UID, &f.VdbID, &f.TaskID,
-			&f.FilePath, &f.Percent, &f.ProcessInfo, &f.FileMD5, &f.CreateTime); err != nil {
-			return nil, err
-		}
-		files = append(files, f)
-	}
-	return files, rows.Err()
+	return scanVdbFileInfoList(rows)
 }
 
 // GetFileByID 根据 ID 获取文件信息
@@ -242,13 +195,7 @@ func (s *MySQLStore) GetFileByID(id int64) (*model.VdbFileInfo, error) {
 		`SELECT id, name, uid, vdb_id, task_id, file_path, percent, process_info, file_md5, created_at
 		 FROM vdb_file_info WHERE id = ?`, id,
 	)
-	var f model.VdbFileInfo
-	err := row.Scan(&f.ID, &f.Name, &f.UID, &f.VdbID, &f.TaskID,
-		&f.FilePath, &f.Percent, &f.ProcessInfo, &f.FileMD5, &f.CreateTime)
-	if err != nil {
-		return nil, err
-	}
-	return &f, nil
+	return scanVdbFileInfo(row)
 }
 
 // GetUnprocessedFiles 获取未处理的文件（排除已放弃 percent<0 的文件）
@@ -262,16 +209,7 @@ func (s *MySQLStore) GetUnprocessedFiles() ([]model.VdbFileInfo, error) {
 	}
 	defer rows.Close()
 
-	var files []model.VdbFileInfo
-	for rows.Next() {
-		var f model.VdbFileInfo
-		if err := rows.Scan(&f.ID, &f.Name, &f.UID, &f.VdbID, &f.TaskID,
-			&f.FilePath, &f.Percent, &f.ProcessInfo, &f.FileMD5, &f.CreateTime); err != nil {
-			return nil, err
-		}
-		files = append(files, f)
-	}
-	return files, rows.Err()
+	return scanVdbFileInfoList(rows)
 }
 
 // UpdateFileProgress 更新文件处理进度
@@ -295,14 +233,63 @@ func (s *MySQLStore) CheckFileMD5Exists(vdbID int64, md5 string) (*model.VdbFile
 		`SELECT id, name, uid, vdb_id, task_id, file_path, percent, process_info, file_md5, created_at
 		 FROM vdb_file_info WHERE vdb_id = ? AND file_md5 = ?`, vdbID, md5,
 	)
-	var f model.VdbFileInfo
-	err := row.Scan(&f.ID, &f.Name, &f.UID, &f.VdbID, &f.TaskID,
-		&f.FilePath, &f.Percent, &f.ProcessInfo, &f.FileMD5, &f.CreateTime)
+	f, err := scanVdbFileInfo(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &f, nil
+	return f, nil
+}
+
+// ============================================================
+// API Key CRUD
+// ============================================================
+
+// CreateAPIKey 创建 API Key 记录（存哈希，不存明文）。
+func (s *MySQLStore) CreateAPIKey(key *model.APIKey) (int64, error) {
+	revoked := 0
+	if key.Revoked {
+		revoked = 1
+	}
+	isAdmin := 0
+	if key.IsAdmin {
+		isAdmin = 1
+	}
+	result, err := s.db.Exec(
+		`INSERT INTO api_keys (uid, name, key_hash, key_prefix, revoked, is_admin) VALUES (?, ?, ?, ?, ?, ?)`,
+		key.UID, key.Name, key.KeyHash, key.KeyPrefix, revoked, isAdmin,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+// GetAPIKeyByHash 根据 sha256 哈希查询 API Key（校验用）。
+func (s *MySQLStore) GetAPIKeyByHash(hash string) (*model.APIKey, error) {
+	row := s.db.QueryRow(
+		`SELECT id, uid, name, key_hash, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE key_hash = ?`, hash,
+	)
+	return scanAPIKey(row)
+}
+
+// ListAPIKeys 列出指定用户的所有 API Key（不含哈希）。
+func (s *MySQLStore) ListAPIKeys(uid string) ([]model.APIKey, error) {
+	rows, err := s.db.Query(
+		`SELECT id, uid, name, key_hash, key_prefix, revoked, is_admin, created_at FROM api_keys WHERE uid = ? ORDER BY created_at DESC`, uid,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	return scanAPIKeyList(rows)
+}
+
+// RevokeAPIKey 吊销指定用户的 API Key。
+func (s *MySQLStore) RevokeAPIKey(id int64, uid string) error {
+	_, err := s.db.Exec("UPDATE api_keys SET revoked = 1 WHERE id = ? AND uid = ?", id, uid)
+	return err
 }

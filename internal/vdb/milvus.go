@@ -207,19 +207,71 @@ func (s *MilvusStore) Search(queryVector []float64, topK int, scoreThreshold flo
 
 // DeleteByIDs 根据 ID 删除
 func (s *MilvusStore) DeleteByIDs(ids []string) error {
-	expr := fmt.Sprintf("id in [%s]", strings.Join(quoteStrings(ids), ", "))
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = fmt.Sprintf(`"%s"`, escapeExprString(id))
+	}
+	expr := fmt.Sprintf("id in [%s]", strings.Join(quoted, ", "))
 	return s.cli.Delete(s.ctx, s.collectionName, "", expr)
 }
 
 // DeleteBySource 根据 source 删除
 func (s *MilvusStore) DeleteBySource(source string) error {
-	expr := fmt.Sprintf(`source == "%s"`, source)
+	expr := fmt.Sprintf(`source == "%s"`, escapeExprString(source))
 	return s.cli.Delete(s.ctx, s.collectionName, "", expr)
 }
 
-// ListBySource 根据 source 列出所有 chunks（Milvus 暂不支持，待后续实现）
+// ListBySource 根据 source 列出所有 chunks（Query 按表达式过滤）。
 func (s *MilvusStore) ListBySource(source string) ([]model.SearchResult, error) {
-	return nil, nil
+	expr := fmt.Sprintf(`source == "%s"`, escapeExprString(source))
+	cols, err := s.cli.Query(s.ctx, s.collectionName, nil, expr, []string{"id", "content", "source"})
+	if err != nil {
+		return nil, fmt.Errorf("Milvus 按 source 列出失败: %w", err)
+	}
+	if len(cols) == 0 {
+		return nil, nil
+	}
+
+	// Query 返回的列与 outputFields 顺序一致
+	var idCol, contentCol, sourceCol entity.Column
+	for _, col := range cols {
+		switch col.Name() {
+		case "id":
+			idCol = col
+		case "content":
+			contentCol = col
+		case "source":
+			sourceCol = col
+		}
+	}
+
+	n := colLen(idCol)
+	results := make([]model.SearchResult, 0, n)
+	for i := 0; i < n; i++ {
+		results = append(results, model.SearchResult{
+			ID:      getColumnString(idCol, i),
+			Content: getColumnString(contentCol, i),
+			Meta:    map[string]string{"source": getColumnString(sourceCol, i)},
+		})
+	}
+	return results, nil
+}
+
+// colLen 返回列的条目数（取第一个非 nil 列的长度；全 nil 返回 0）。
+func colLen(cols ...entity.Column) int {
+	for _, c := range cols {
+		if c != nil {
+			return c.Len()
+		}
+	}
+	return 0
+}
+
+// escapeExprString 转义 Milvus 表达式字符串字面量中的双引号与反斜杠。
+func escapeExprString(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
 }
 
 // Purge 清空 collection 数据（通过重建实现）
@@ -284,12 +336,4 @@ func getColumnString(col entity.Column, idx int) string {
 	}
 	s, _ := col.GetAsString(idx)
 	return s
-}
-
-func quoteStrings(strs []string) []string {
-	quoted := make([]string, len(strs))
-	for i, s := range strs {
-		quoted[i] = fmt.Sprintf(`"%s"`, s)
-	}
-	return quoted
 }

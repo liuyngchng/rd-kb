@@ -1,0 +1,24 @@
+# 换行符规范：提交统一 LF，Windows 检出默认 CRLF（text=auto 的标准行为）
+* text=auto
+
+# shell 脚本必须 LF（检出与提交都强制），否则在 Linux/Docker 中执行报 \r 错误
+*.sh text eol=lf
+
+# Windows 批处理必须 CRLF（cmd.exe 兼容）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 常见二进制文件不参与换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tar binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary

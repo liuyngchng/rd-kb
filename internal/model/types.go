@@ -109,9 +109,7 @@ type OSSConfig struct {
 type VdbInfo struct {
 	ID         int64     `json:"id"`
 	Name       string    `json:"name"`
-	UID        string    `json:"uid"`
-	IsPublic   bool      `json:"is_public"`
-	IsDefault  bool      `json:"is_default"`
+	UID        string    `json:"uid"` // 创建者，仅用于审计，不用于可见性过滤
 	CreateTime time.Time `json:"create_time"`
 }
 
@@ -119,7 +117,7 @@ type VdbInfo struct {
 type VdbFileInfo struct {
 	ID          int64     `json:"id"`
 	Name        string    `json:"name"`
-	UID         string    `json:"uid"`
+	UID         string    `json:"uid"` // 上传者，仅用于审计
 	VdbID       int64     `json:"vdb_id"`
 	TaskID      string    `json:"task_id"`
 	FilePath    string    `json:"file_path"`
@@ -131,8 +129,7 @@ type VdbFileInfo struct {
 
 // VdbCreateRequest 创建知识库请求
 type VdbCreateRequest struct {
-	Name     string `json:"name" binding:"required"`
-	IsPublic bool   `json:"is_public"`
+	Name string `json:"name" binding:"required"`
 }
 
 // VdbSearchRequest 知识库搜索请求
@@ -149,6 +146,22 @@ type VdbRetrievalRequest struct {
 	VdbIDs         []int64  `json:"vdb_ids,omitempty"`         // 多个知识库 ID，为空则检索所有可访问知识库
 	TopK           *int     `json:"top_k,omitempty"`           // 覆盖默认 top_k
 	ScoreThreshold *float64 `json:"score_threshold,omitempty"` // 覆盖默认 score_threshold
+}
+
+// ============================================================
+// API Key 相关
+// ============================================================
+
+// APIKey 用户 API Key 元数据（不存明文，只存哈希）。
+type APIKey struct {
+	ID        int64     `json:"id"`
+	UID       string    `json:"uid"`
+	Name      string    `json:"name"` // 备注名，如 "workbuddy-alice"
+	KeyHash   string    `json:"-"`    // sha256 哈希，不对外暴露
+	KeyPrefix string    `json:"key_prefix"` // 明文前缀（签发时记录，用于列表展示识别）
+	Revoked   bool      `json:"revoked"`
+	IsAdmin   bool      `json:"is_admin"` // 管理员 key 可建库/删库/上传；普通 key 只能检索
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // ============================================================

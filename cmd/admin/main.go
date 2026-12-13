@@ -1,0 +1,203 @@
+// Command admin 提供 rd-kb 的运维命令：签发 / 吊销 / 列出用户 API Key。
+//
+// 它直接打开与主服务相同的元数据存储（cfg.yml 的 store 配置），因此本地 SQLite
+// 与云端 MySQL 均可使用。API Key 明文只在签发时输出一次，数据库只存 sha256 哈希。
+//
+// 用法:
+//
+//	rd-kb-admin keygen  -uid alice -name workbuddy
+//	rd-kb-admin list    -uid alice
+//	rd-kb-admin revoke  -id 1 -uid alice
+//
+// 配置文件路径由 RD_KB_CFG 指定，默认 cfg.yml。
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"rd-kb/internal/auth"
+	"rd-kb/internal/config"
+	"rd-kb/internal/model"
+	"rd-kb/internal/store"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(1)
+	}
+
+	cfgPath := os.Getenv("RD_KB_CFG")
+	if cfgPath == "" {
+		cfgPath = "cfg.yml"
+	}
+
+	metaStore, err := openStore(cfgPath)
+	if err != nil {
+		fatal("打开存储失败", err)
+	}
+	defer metaStore.Close()
+
+	cmd := os.Args[1]
+	args := parseArgs(os.Args[2:])
+
+	switch cmd {
+	case "keygen":
+		runKeygen(metaStore, args)
+	case "list":
+		runList(metaStore, args)
+	case "revoke":
+		runRevoke(metaStore, args)
+	case "-h", "--help", "help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "未知命令: %s\n\n", cmd)
+		usage()
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Print(`rd-kb-admin 运维命令
+
+用法:
+  rd-kb-admin keygen  -uid <uid> [-name <备注>] [-admin]
+  rd-kb-admin list    -uid <uid>
+  rd-kb-admin revoke  -id <key_id> -uid <uid>
+
+说明:
+  -admin   签发管理员 key（可建库/删库/上传）；默认签发普通 key（只能检索）
+
+配置:
+  通过 RD_KB_CFG 指定 cfg.yml（默认 ./cfg.yml），
+  直接读写与主服务相同的元数据存储。
+`)
+}
+
+// openStore 根据 cfg.yml 打开元数据存储。
+func openStore(cfgPath string) (store.MetaStore, error) {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	switch cfg.Store.Backend {
+	case "mysql":
+		if cfg.MySQL.DSN == "" {
+			return nil, fmt.Errorf("store.backend=mysql 但 mysql.dsn 为空")
+		}
+		return store.NewMySQLStore(cfg.MySQL.DSN)
+	default:
+		return store.NewSQLiteStore("cfg.db")
+	}
+}
+
+// parseArgs 将 -flag value 形式的参数解析为 map。
+func parseArgs(argv []string) map[string]string {
+	m := map[string]string{}
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if len(a) > 2 && a[0] == '-' {
+			key := a[1:]
+			if i+1 < len(argv) {
+				m[key] = argv[i+1]
+				i++
+			} else {
+				m[key] = "true"
+			}
+		}
+	}
+	return m
+}
+
+func runKeygen(metaStore store.MetaStore, args map[string]string) {
+	uid := args["uid"]
+	if uid == "" {
+		fatal("缺少 -uid", nil)
+	}
+	name := args["name"]
+	isAdmin := args["admin"] == "true" || args["admin"] == "1"
+
+	plain, hash, err := auth.GenerateKey()
+	if err != nil {
+		fatal("生成 key 失败", err)
+	}
+
+	key := &model.APIKey{
+		UID:       uid,
+		Name:      name,
+		KeyHash:   hash,
+		KeyPrefix: auth.Prefix(plain),
+		IsAdmin:   isAdmin,
+	}
+	id, err := metaStore.CreateAPIKey(key)
+	if err != nil {
+		fatal("写入存储失败", err)
+	}
+
+	out := map[string]any{
+		"id":         id,
+		"uid":        uid,
+		"name":       name,
+		"is_admin":   isAdmin,
+		"api_key":    plain,
+		"note":       "明文仅显示这一次，请妥善保存",
+		"usage":      "Authorization: Bearer " + plain,
+		"key_prefix": key.KeyPrefix,
+	}
+	printJSON(out)
+}
+
+func runList(metaStore store.MetaStore, args map[string]string) {
+	uid := args["uid"]
+	if uid == "" {
+		fatal("缺少 -uid", nil)
+	}
+	keys, err := metaStore.ListAPIKeys(uid)
+	if err != nil {
+		fatal("查询失败", err)
+	}
+	if keys == nil {
+		keys = []model.APIKey{}
+	}
+	printJSON(keys)
+}
+
+func runRevoke(metaStore store.MetaStore, args map[string]string) {
+	uid := args["uid"]
+	if uid == "" {
+		fatal("缺少 -uid", nil)
+	}
+	id := parseInt(args["id"])
+	if id == 0 {
+		fatal("缺少有效的 -id", nil)
+	}
+	if err := metaStore.RevokeAPIKey(id, uid); err != nil {
+		fatal("吊销失败", err)
+	}
+	fmt.Println("已吊销")
+}
+
+func parseInt(s string) int64 {
+	var n int64
+	fmt.Sscanf(s, "%d", &n)
+	return n
+}
+
+func fatal(msg string, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", msg, err)
+	} else {
+		fmt.Fprintf(os.Stderr, "%s\n", msg)
+	}
+	os.Exit(1)
+}
+
+func printJSON(v any) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		fatal("序列化失败", err)
+	}
+	fmt.Println(string(b))
+}

@@ -12,7 +12,7 @@
 //	  "mcpServers": {
 //	    "rd-kb": {
 //	      "command": "/path/to/rd-kb-mcp",
-//	      "env": { "RD_KB_CFG": "/path/to/cfg.yml" }
+//	      "env": { "RD_KB_CFG": "/path/to/cfg.yml", "RD_KB_UID": "alice" }
 //	    }
 //	  }
 //	}
@@ -23,6 +23,8 @@
 //   - kb_list     列出知识库
 //   - kb_search   检索（返回拼接后的上下文，供 LLM 直接引用）
 //   - kb_retrieval 结构化检索（chunk 级，含分数/归属，需配置 rerank）
+//
+// 身份由 RD_KB_UID 环境变量绑定（默认 default），不暴露给模型。
 package main
 
 import (
@@ -40,12 +42,10 @@ import (
 
 	"rd-kb/internal/config"
 	"rd-kb/internal/kb"
+	mcpsrv "rd-kb/internal/mcp"
 	"rd-kb/internal/model"
 	"rd-kb/internal/store"
 )
-
-const serverVersion = "1.0.0"
-const mcpProtocolVersion = "2024-11-05"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slogLevel()})))
@@ -60,9 +60,15 @@ func main() {
 	}
 	defer cleanup()
 
-	slog.Info("rd-kb mcp server starting", "protocolVersion", mcpProtocolVersion, "version", serverVersion)
+	uid := os.Getenv("RD_KB_UID")
+	if uid == "" {
+		uid = "default"
+	}
 
-	if err := serve(ctx, os.Stdin, os.Stdout, cfg, mgr); err != nil && !errors.Is(err, io.EOF) {
+	slog.Info("rd-kb mcp server starting", "protocolVersion", mcpsrv.ProtocolVersion(), "uid", uid)
+
+	srv := mcpsrv.New(cfg, mgr)
+	if err := serve(ctx, os.Stdin, os.Stdout, srv, uid); err != nil && !errors.Is(err, io.EOF) {
 		slog.Error("mcp server fatal", "error", err)
 		os.Exit(1)
 	}
@@ -118,30 +124,8 @@ func initKB() (*model.Config, *kb.Manager, func(), error) {
 	return cfg, mgr, cleanup, nil
 }
 
-// ── JSON-RPC 2.0 wire types ───────────────────────────────────────────────
-
-type rpcRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-type rpcResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
-
-// ── Serve loop ─────────────────────────────────────────────────────────────
-
-func serve(ctx context.Context, in io.Reader, out io.Writer, cfg *model.Config, mgr *kb.Manager) error {
+// serve 逐行读取 stdin 的 JSON-RPC 请求，交给核心 dispatch，结果写 stdout。
+func serve(ctx context.Context, in io.Reader, out io.Writer, srv *mcpsrv.Server, uid string) error {
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 
@@ -160,21 +144,19 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, cfg *model.Config, 
 			continue
 		}
 
-		var req rpcRequest
-		if err := json.Unmarshal(line, &req); err != nil {
-			writeResponse(enc, rpcResponse{
-				JSONRPC: "2.0",
-				Error:   &rpcError{Code: -32700, Message: "parse error: " + err.Error()},
-			})
+		req, err := mcpsrv.ParseRequest(line)
+		if err != nil {
+			resp := mcpsrv.ParseErrorResponse(err.Error())
+			writeLine(enc, resp)
 			continue
 		}
 
-		resp, isNotification := dispatch(ctx, req, cfg, mgr)
+		resp, isNotification := srv.Dispatch(ctx, req, uid)
 		if isNotification {
 			continue
 		}
 		resp.JSONRPC = "2.0"
-		writeResponse(enc, resp)
+		writeLine(enc, resp)
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -183,283 +165,8 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, cfg *model.Config, 
 	return nil
 }
 
-func writeResponse(enc *json.Encoder, resp rpcResponse) {
+func writeLine(enc *json.Encoder, resp mcpsrv.Response) {
 	if err := enc.Encode(resp); err != nil {
 		slog.Warn("write response failed", "error", err)
-	}
-}
-
-func dispatch(ctx context.Context, req rpcRequest, cfg *model.Config, mgr *kb.Manager) (rpcResponse, bool) {
-	isNotification := len(req.ID) == 0 || string(req.ID) == "null"
-
-	switch req.Method {
-	case "initialize":
-		return handleInitialize(req), false
-	case "notifications/initialized":
-		return rpcResponse{}, true
-	case "ping":
-		return rpcResponse{ID: req.ID, Result: struct{}{}}, false
-	case "tools/list":
-		return rpcResponse{ID: req.ID, Result: listTools()}, false
-	case "tools/call":
-		return handleToolsCall(ctx, req, cfg, mgr), false
-	default:
-		if isNotification {
-			return rpcResponse{}, true
-		}
-		return rpcResponse{
-			ID:    req.ID,
-			Error: &rpcError{Code: -32601, Message: "method not found: " + req.Method},
-		}, false
-	}
-}
-
-// ── initialize ─────────────────────────────────────────────────────────────
-
-type serverInfo struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
-
-type capabilities struct {
-	Tools struct {
-		ListChanged bool `json:"listChanged"`
-	} `json:"tools"`
-}
-
-func handleInitialize(req rpcRequest) rpcResponse {
-	cap := capabilities{}
-	cap.Tools.ListChanged = false
-	return rpcResponse{
-		ID: req.ID,
-		Result: struct {
-			ProtocolVersion string       `json:"protocolVersion"`
-			Capabilities    capabilities `json:"capabilities"`
-			ServerInfo      serverInfo   `json:"serverInfo"`
-		}{
-			ProtocolVersion: mcpProtocolVersion,
-			Capabilities:    cap,
-			ServerInfo:      serverInfo{Name: "rd-kb", Version: serverVersion},
-		},
-	}
-}
-
-// ── tools/list ─────────────────────────────────────────────────────────────
-
-type inputSchema struct {
-	Type       string         `json:"type"`
-	Properties map[string]any `json:"properties"`
-	Required   []string       `json:"required,omitempty"`
-}
-
-type toolDef struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	InputSchema inputSchema `json:"inputSchema"`
-}
-
-func listTools() map[string]any {
-	tools := []toolDef{
-		{
-			Name:        "kb_list",
-			Description: "列出当前用户（X-UID）可访问的知识库，返回 id 与 name，供后续检索时选择 vdb_id / vdb_ids。",
-			InputSchema: inputSchema{
-				Type: "object",
-				Properties: map[string]any{
-					"uid": map[string]any{"type": "string", "description": "可选，调用方标识，默认 default"},
-				},
-			},
-		},
-		{
-			Name:        "kb_search",
-			Description: "在知识库中检索并返回拼接后的文本上下文，供 LLM 直接引用回答。query 为查询文本；vdb_ids 指定知识库（可多个），为空则检索所有可访问知识库。",
-			InputSchema: inputSchema{
-				Type: "object",
-				Properties: map[string]any{
-					"query":  map[string]any{"type": "string", "description": "查询文本"},
-					"vdb_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "可选，知识库 id 列表"},
-					"top_k":  map[string]any{"type": "integer", "description": "可选，返回条数"},
-					"uid":    map[string]any{"type": "string", "description": "可选，调用方标识，默认 default"},
-				},
-				Required: []string{"query"},
-			},
-		},
-		{
-			Name:        "kb_retrieval",
-			Description: "结构化检索，返回 chunk 级结果（含 score、vdb 归属、score_type）。要求已配置 rerank。适合需要精确分数和来源定位的场景。",
-			InputSchema: inputSchema{
-				Type: "object",
-				Properties: map[string]any{
-					"query":  map[string]any{"type": "string", "description": "查询文本"},
-					"vdb_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "可选，知识库 id 列表"},
-					"top_k":  map[string]any{"type": "integer", "description": "可选，返回条数"},
-					"uid":    map[string]any{"type": "string", "description": "可选，调用方标识，默认 default"},
-				},
-				Required: []string{"query"},
-			},
-		},
-	}
-	return map[string]any{"tools": tools}
-}
-
-// ── tools/call ─────────────────────────────────────────────────────────────
-
-type toolsCallParams struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-}
-
-type contentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-type toolsCallResult struct {
-	Content []contentBlock `json:"content"`
-	IsError bool           `json:"isError"`
-}
-
-func handleToolsCall(ctx context.Context, req rpcRequest, cfg *model.Config, mgr *kb.Manager) rpcResponse {
-	var params toolsCallParams
-	if err := json.Unmarshal(req.Params, &params); err != nil {
-		return toolError(req.ID, "invalid tools/call params: "+err.Error())
-	}
-
-	switch params.Name {
-	case "kb_list":
-		return handleKBList(req, params, mgr)
-	case "kb_search":
-		return handleKBSearch(req, params, cfg, mgr)
-	case "kb_retrieval":
-		return handleKBRetrieval(req, params, cfg, mgr)
-	default:
-		return toolError(req.ID, "unknown tool: "+params.Name)
-	}
-}
-
-func handleKBList(req rpcRequest, params toolsCallParams, mgr *kb.Manager) rpcResponse {
-	var args struct {
-		UID string `json:"uid"`
-	}
-	_ = json.Unmarshal(params.Arguments, &args)
-	if args.UID == "" {
-		args.UID = "default"
-	}
-
-	list, err := mgr.GetUserKBs(args.UID)
-	if err != nil {
-		return toolError(req.ID, err.Error())
-	}
-	pub, _ := mgr.GetPublicKBs(args.UID)
-
-	// 去重合并
-	seen := map[int64]bool{}
-	all := []model.VdbInfo{}
-	for _, v := range list {
-		seen[v.ID] = true
-		all = append(all, v)
-	}
-	for _, v := range pub {
-		if !seen[v.ID] {
-			all = append(all, v)
-		}
-	}
-
-	return toolResult(req.ID, all)
-}
-
-func handleKBSearch(req rpcRequest, params toolsCallParams, cfg *model.Config, mgr *kb.Manager) rpcResponse {
-	var args struct {
-		Query  string  `json:"query"`
-		VdbIDs []int64 `json:"vdb_ids"`
-		TopK   int     `json:"top_k"`
-		UID    string  `json:"uid"`
-	}
-	if err := json.Unmarshal(params.Arguments, &args); err != nil {
-		return toolError(req.ID, "invalid arguments: "+err.Error())
-	}
-	if args.Query == "" {
-		return toolError(req.ID, "query 不能为空")
-	}
-	if args.UID == "" {
-		args.UID = "default"
-	}
-	topK := args.TopK
-	if topK <= 0 {
-		topK = cfg.KB.TopK
-	}
-
-	var result string
-	var err error
-	if len(args.VdbIDs) > 0 {
-		result, err = mgr.SearchInKBs(args.Query, args.VdbIDs, args.UID, topK, cfg.KB.ScoreThreshold)
-	} else {
-		result = mgr.SearchAllKBs(args.Query, args.UID, topK, cfg.KB.ScoreThreshold)
-	}
-	if err != nil {
-		return toolError(req.ID, err.Error())
-	}
-	return toolResult(req.ID, result)
-}
-
-func handleKBRetrieval(req rpcRequest, params toolsCallParams, cfg *model.Config, mgr *kb.Manager) rpcResponse {
-	var args struct {
-		Query  string  `json:"query"`
-		VdbIDs []int64 `json:"vdb_ids"`
-		TopK   int     `json:"top_k"`
-		UID    string  `json:"uid"`
-	}
-	if err := json.Unmarshal(params.Arguments, &args); err != nil {
-		return toolError(req.ID, "invalid arguments: "+err.Error())
-	}
-	if args.Query == "" {
-		return toolError(req.ID, "query 不能为空")
-	}
-	if args.UID == "" {
-		args.UID = "default"
-	}
-	if !mgr.RerankAvailable() {
-		return toolError(req.ID, "rerank 未配置，kb_retrieval 不可用（需设置 api.rerank_api_uri 与 api.rerank_model_name）")
-	}
-	topK := args.TopK
-	if topK <= 0 {
-		topK = cfg.KB.TopK
-	}
-
-	var chunks []model.RetrievalChunk
-	var err error
-	if len(args.VdbIDs) > 0 {
-		chunks, err = mgr.RetrieveInKBs(args.Query, args.VdbIDs, topK, cfg.KB.ScoreThreshold)
-	} else {
-		chunks = mgr.RetrieveAllKBs(args.Query, args.UID, topK, cfg.KB.ScoreThreshold)
-	}
-	if err != nil {
-		return toolError(req.ID, err.Error())
-	}
-	return toolResult(req.ID, chunks)
-}
-
-// toolResult 将任意值序列化为 text 内容返回。
-func toolResult(id json.RawMessage, v any) rpcResponse {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return toolError(id, "marshal result: "+err.Error())
-	}
-	return rpcResponse{
-		ID: id,
-		Result: toolsCallResult{
-			Content: []contentBlock{{Type: "text", Text: string(b)}},
-			IsError: false,
-		},
-	}
-}
-
-func toolError(id json.RawMessage, msg string) rpcResponse {
-	return rpcResponse{
-		ID: id,
-		Result: toolsCallResult{
-			Content: []contentBlock{{Type: "text", Text: msg}},
-			IsError: true,
-		},
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"rd-kb/internal/handler"
 	"rd-kb/internal/kb"
 	"rd-kb/internal/logger"
+	mcpsrv "rd-kb/internal/mcp"
 	"rd-kb/internal/store"
 
 	"github.com/gin-gonic/gin"
@@ -74,23 +75,33 @@ func main() {
 	})
 
 	api := r.Group("/api/v1")
-	api.Use(handler.ApiKeyAuth(cfg))
+	api.Use(handler.ApiKeyAuth(cfg, metaStore))
 	{
-		api.GET("/vdb", h.MyList)
-		api.GET("/vdb/pub", h.PubList)
-		api.POST("/vdb", h.Create)
-		api.DELETE("/vdb", h.Delete)
-		api.PUT("/vdb/default", h.SetDefault)
-
+		// 只读（所有认证用户可用）
+		api.GET("/vdb", h.List)
 		api.GET("/vdb/files", h.FileList)
-		api.POST("/vdb/upload", h.Upload)
 		api.GET("/vdb/file/progress", h.ProcessInfo)
 		api.GET("/vdb/file/chunks", h.Chunks)
 		api.GET("/vdb/file/download", h.Download)
-		api.DELETE("/vdb/file", h.FileDelete)
-
 		api.POST("/vdb/search", h.Search)
 		api.POST("/vdb/retrieval", h.Retrieval)
+
+		// 管理操作（仅管理员 key）
+		admin := api.Group("")
+		admin.Use(handler.AdminOnly())
+		{
+			admin.POST("/vdb", h.Create)
+			admin.DELETE("/vdb", h.Delete)
+			admin.POST("/vdb/upload", h.Upload)
+			admin.DELETE("/vdb/file", h.FileDelete)
+		}
+	}
+
+	// MCP streamable HTTP 端点：认证同样走 API Key（每用户 key），身份绑定到连接层。
+	mcpGroup := r.Group("")
+	mcpGroup.Use(handler.ApiKeyAuth(cfg, metaStore))
+	{
+		mcpGroup.POST("/mcp", mcpsrv.GinHandler(mcpsrv.New(cfg, kbManager)))
 	}
 
 	// 优雅退出

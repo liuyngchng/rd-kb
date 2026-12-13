@@ -104,9 +104,9 @@ func (m *Manager) getEmbClient() *embedding.Client {
 // 知识库 CRUD
 // ============================================================
 
-// CreateKB 创建知识库
-func (m *Manager) CreateKB(name, uid string, isPublic bool) (int64, error) {
-	exists, err := m.store.CheckVdbNameExists(name, uid)
+// CreateKB 创建知识库（全局共享池，uid 仅记录创建者用于审计）。
+func (m *Manager) CreateKB(name, uid string) (int64, error) {
+	exists, err := m.store.CheckVdbNameExists(name)
 	if err != nil {
 		return 0, err
 	}
@@ -114,7 +114,7 @@ func (m *Manager) CreateKB(name, uid string, isPublic bool) (int64, error) {
 		return 0, fmt.Errorf("知识库名称已存在: %s", name)
 	}
 
-	id, err := m.store.CreateVdb(name, uid, isPublic)
+	id, err := m.store.CreateVdb(name, uid)
 	if err != nil {
 		return 0, err
 	}
@@ -143,16 +143,8 @@ func (m *Manager) CreateKB(name, uid string, isPublic bool) (int64, error) {
 	return id, nil
 }
 
-// DeleteKB 删除知识库
-func (m *Manager) DeleteKB(id int64, uid string) error {
-	vdbInfo, err := m.store.GetVdbByID(id)
-	if err != nil {
-		return err
-	}
-	if vdbInfo == nil || vdbInfo.UID != uid {
-		return fmt.Errorf("无权删除该知识库")
-	}
-
+// DeleteKB 删除知识库（全局共享池，无归属校验；调用方需保证有管理员权限）。
+func (m *Manager) DeleteKB(id int64) error {
 	// 删除向量数据
 	m.mu.Lock()
 	if vs, ok := m.stores[id]; ok {
@@ -171,33 +163,23 @@ func (m *Manager) DeleteKB(id int64, uid string) error {
 	return m.store.DeleteVdb(id)
 }
 
-// GetUserKBs 获取用户的所有知识库
-func (m *Manager) GetUserKBs(uid string) ([]model.VdbInfo, error) {
-	return m.store.GetUserVdbs(uid)
-}
-
-// GetPublicKBs 获取公开知识库
-func (m *Manager) GetPublicKBs(uid string) ([]model.VdbInfo, error) {
-	return m.store.GetPublicVdbs(uid)
-}
-
-// SetDefaultKB 设置默认知识库
-func (m *Manager) SetDefaultKB(id int64, uid string) error {
-	return m.store.SetDefaultVdb(id, uid)
+// ListKBs 列出所有知识库（统一共享池）。
+func (m *Manager) ListKBs() ([]model.VdbInfo, error) {
+	return m.store.ListVdbs()
 }
 
 // ============================================================
 // 文件管理
 // ============================================================
 
-// UploadFile 上传文件到知识库
+// UploadFile 上传文件到知识库（uid 仅用于审计，不做归属校验）。
 func (m *Manager) UploadFile(vdbID int64, uid, fileName string, reader io.Reader) (*model.VdbFileInfo, error) {
-	// 检查知识库是否存在且属于该用户
+	// 检查知识库是否存在
 	vdbInfo, err := m.store.GetVdbByID(vdbID)
 	if err != nil {
 		return nil, err
 	}
-	if vdbInfo == nil || vdbInfo.UID != uid {
+	if vdbInfo == nil {
 		return nil, fmt.Errorf("知识库不存在")
 	}
 
@@ -282,13 +264,13 @@ func (m *Manager) GetFileChunks(fileID int64) ([]model.SearchResult, error) {
 	return chunks, nil
 }
 
-// DeleteFile 删除文件
+// DeleteFile 删除文件（uid 仅用于审计，不做归属校验）。
 func (m *Manager) DeleteFile(fileID int64, uid string) error {
 	finfo, err := m.store.GetFileByID(fileID)
 	if err != nil {
 		return err
 	}
-	if finfo == nil || finfo.UID != uid {
+	if finfo == nil {
 		return fmt.Errorf("文件不存在")
 	}
 
@@ -312,7 +294,7 @@ func (m *Manager) RerankAvailable() bool {
 }
 
 // SearchInKB 在单个知识库中检索（返回拼接后的文本上下文，供 chat 内部使用）
-func (m *Manager) SearchInKB(query string, vdbID int64, uid string, topK int, scoreThreshold float64) (string, error) {
+func (m *Manager) SearchInKB(query string, vdbID int64, topK int, scoreThreshold float64) (string, error) {
 	results, _, err := m.retrieveInKB(query, vdbID, topK, scoreThreshold, m.cfg.KB.RerankEnabled, false)
 	if err != nil {
 		return "", err
@@ -376,29 +358,13 @@ func (m *Manager) RetrieveInKBs(query string, vdbIDs []int64, topK int, scoreThr
 	return out, nil
 }
 
-// RetrieveAllKBs 在用户所有可访问知识库（我的 + 公开）中结构化检索（开放接口）。
+// RetrieveAllKBs 在所有知识库中结构化检索（统一共享池）。
 // 单个知识库失败仅记日志并跳过；但 rerank 未配置属于全局性错误，由调用方（handler）预先校验。
-func (m *Manager) RetrieveAllKBs(query string, uid string, topK int, scoreThreshold float64) []model.RetrievalChunk {
-	myKBs, err := m.store.GetUserVdbs(uid)
+func (m *Manager) RetrieveAllKBs(query string, topK int, scoreThreshold float64) []model.RetrievalChunk {
+	kbs, err := m.store.ListVdbs()
 	if err != nil {
-		slog.Error("kb_retrieve_get_my_kbs_failed", "error", err)
-	}
-	pubKBs, err := m.store.GetPublicVdbs(uid)
-	if err != nil {
-		slog.Error("kb_retrieve_get_public_kbs_failed", "error", err)
-	}
-
-	// 去重：我的知识库优先，公开库排除已拥有的
-	seen := make(map[int64]bool)
-	var kbs []model.VdbInfo
-	for _, kb := range myKBs {
-		seen[kb.ID] = true
-		kbs = append(kbs, kb)
-	}
-	for _, kb := range pubKBs {
-		if !seen[kb.ID] {
-			kbs = append(kbs, kb)
-		}
+		slog.Error("kb_retrieve_list_kbs_failed", "error", err)
+		return nil
 	}
 
 	var out []model.RetrievalChunk
@@ -500,10 +466,10 @@ func (m *Manager) retrieveInKB(query string, vdbID int64, topK int, scoreThresho
 }
 
 // SearchInKBs 在指定的多个知识库中检索
-func (m *Manager) SearchInKBs(query string, vdbIDs []int64, uid string, topK int, scoreThreshold float64) (string, error) {
+func (m *Manager) SearchInKBs(query string, vdbIDs []int64, topK int, scoreThreshold float64) (string, error) {
 	var allContext strings.Builder
 	for _, vdbID := range vdbIDs {
-		ctx, err := m.SearchInKB(query, vdbID, uid, topK, scoreThreshold)
+		ctx, err := m.SearchInKB(query, vdbID, topK, scoreThreshold)
 		if err != nil {
 			slog.Error("kb_search_in_kb_failed", "vdb_id", vdbID, "error", err)
 			continue
@@ -522,17 +488,18 @@ func (m *Manager) SearchInKBs(query string, vdbIDs []int64, uid string, topK int
 	return allContext.String(), nil
 }
 
-// SearchAllKBs 在用户所有知识库中检索
-func (m *Manager) SearchAllKBs(query string, uid string, topK int, scoreThreshold float64) string {
-	kbList, err := m.store.GetUserVdbs(uid)
+// SearchAllKBs 在所有知识库中检索（统一共享池）。
+// 单个库失败仅记日志跳过。
+func (m *Manager) SearchAllKBs(query string, topK int, scoreThreshold float64) string {
+	kbs, err := m.store.ListVdbs()
 	if err != nil {
-		slog.Error("kb_get_list_failed", "error", err)
+		slog.Error("kb_search_list_kbs_failed", "error", err)
 		return ""
 	}
 
 	var allContext strings.Builder
-	for _, kb := range kbList {
-		ctx, err := m.SearchInKB(query, kb.ID, uid, topK, scoreThreshold)
+	for _, kb := range kbs {
+		ctx, err := m.SearchInKB(query, kb.ID, topK, scoreThreshold)
 		if err != nil {
 			slog.Error("kb_search_all_kbs_failed", "kb", kb.Name, "error", err)
 			continue
