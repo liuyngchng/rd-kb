@@ -294,3 +294,32 @@ func GinLogger() gin.HandlerFunc {
 		)
 	}
 }
+
+// AccessLogger 返回 API 访问日志中间件：记录每个请求的 from_ip、method、path、status、latency 等，
+// 用于按来源 IP 统计访问量。与 GinLogger（只记 4xx/5xx 错误）互补，这里记录全部请求。
+// 建议挂在 /api/v1 与 /mcp 路由组上，且在认证中间件之前（认证失败的请求也要统计）。
+func AccessLogger() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		path := c.Request.URL.Path
+		query := c.Request.URL.RawQuery
+		method := c.Request.Method
+
+		c.Next()
+
+		uid := ""
+		if v, ok := c.Get("auth.uid"); ok {
+			uid, _ = v.(string)
+		}
+
+		slog.Info("api_access",
+			"from_ip", c.ClientIP(),
+			"method", method,
+			"path", path,
+			"query", query,
+			"status", c.Writer.Status(),
+			"uid", uid,
+			"latency", time.Since(start),
+		)
+	}
+}

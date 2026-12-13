@@ -6,6 +6,16 @@
     let lastCreatedKey = null; // { name, api_key }
     let lastMcpConfig = null;
 
+    // 完整 API Key 长度：sk- (3) + 48 位 hex = 51 字符（等宽字体下固定宽度）。
+    const KEY_FULL_LEN = 51;
+
+    // 生成掩码显示：sk- + 前若干字符 + * 填充到固定长度，保证图标位置不随展开/隐藏移动。
+    function maskKey(prefix, fullLen) {
+        const shown = prefix || 'sk-';
+        if (shown.length >= fullLen) return shown.slice(0, fullLen);
+        return shown + '*'.repeat(fullLen - shown.length);
+    }
+
     // ---- 工具 ----
     function toast(msg, type) {
         const el = $('toast');
@@ -110,11 +120,11 @@
                     <td class="col-seq">${i + 1}</td>
                     <td>${escapeHtml(k.name) || '-'}</td>
                     <td class="col-key">
-                        <span class="key-text" id="key-${k.id}">${escapeHtml(k.key_prefix)}…</span>
-                        <button class="cfg-btn-sm" onclick="toggleRevealKey(${k.id})" title="查看明文" style="margin-left:8px;">
+                        <span class="key-text" id="key-${k.id}">${escapeHtml(maskKey(k.key_prefix, KEY_FULL_LEN))}</span>
+                        <button class="cfg-btn-sm key-btn" onclick="toggleRevealKey(${k.id})" title="查看明文">
                             <i class="fas fa-eye"></i>
                         </button>
-                        <button class="cfg-btn-sm" onclick="copyKeyText(${k.id})" title="复制明文" style="margin-left:4px;">
+                        <button class="cfg-btn-sm key-btn" onclick="copyKeyText(${k.id})" title="复制明文">
                             <i class="fas fa-copy"></i>
                         </button>
                     </td>
@@ -133,10 +143,11 @@
     }
 
     // 查看 key 明文（点击眼睛）：第一次点击拉取并显示，再点收起。
+    // 展开显示完整 51 字符 key，收起用 * 填充回固定长度，图标位置不移动。
     window.toggleRevealKey = async function (id) {
         const span = $('key-' + id);
         if (span.dataset.revealed === '1') {
-            span.textContent = span.dataset.prefix + '…';
+            span.textContent = maskKey(span.dataset.prefix, KEY_FULL_LEN);
             span.removeAttribute('title');
             delete span.dataset.revealed;
             return;
@@ -145,8 +156,8 @@
             const data = await api('GET', '/api/web/keys/' + id + '/reveal');
             span.dataset.fullKey = data.api_key;
             span.dataset.prefix = data.api_key.slice(0, 12);
-            span.textContent = data.api_key;
-            span.title = data.api_key; // 列宽固定时超长悬停看完整
+            span.textContent = data.api_key; // 完整 key，恰好 51 字符
+            span.title = data.api_key;
             span.dataset.revealed = '1';
         } catch (e) {
             toast(e.message, 'error');

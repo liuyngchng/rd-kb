@@ -510,21 +510,25 @@ header p {
 th.col-seq { text-align: center; }
 .col-action { white-space: nowrap; text-align: center !important; }
 
-/* Key 列：固定宽度，容纳完整 key（sk- + 48 hex ≈ 51 字符等宽）+ 眼睛/复制图标，
-   展开明文时列宽不跳动。 */
+/* Key 列：固定宽度。key 文本容器用 51ch（完整 sk-+48hex 等宽字符恰好放下，不截断），
+   眼睛/复制图标锚定在容器右侧固定位置，展开/隐藏时图标不移动。 */
 .col-key {
-    width: 520px;
-    min-width: 520px;
-    max-width: 520px;
+    width: 620px;
+    min-width: 620px;
+    max-width: 620px;
+    white-space: nowrap;
 }
 .col-key .key-text {
     display: inline-block;
+    width: 51ch;
     white-space: nowrap;
     vertical-align: middle;
     font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
-    max-width: 440px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+}
+.col-key .key-btn {
+    white-space: nowrap;
+    margin-left: 6px;
+    vertical-align: middle;
 }
 
 /* 状态徽章 */

@@ -155,6 +155,7 @@ func main() {
 	}
 
 	api := r.Group("/api/v1")
+	api.Use(logger.AccessLogger())
 	api.Use(handler.ApiKeyAuth(cfg, metaStore))
 	{
 		// 只读（所有认证用户可用）
@@ -179,6 +180,7 @@ func main() {
 
 	// MCP streamable HTTP 端点：认证同样走 API Key（每用户 key），身份绑定到连接层。
 	mcpGroup := r.Group("")
+	mcpGroup.Use(logger.AccessLogger())
 	mcpGroup.Use(handler.ApiKeyAuth(cfg, metaStore))
 	{
 		mcpGroup.POST("/mcp", mcpsrv.GinHandler(mcpsrv.New(cfg, kbManager)))
