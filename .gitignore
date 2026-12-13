@@ -4,14 +4,23 @@
 cfg.yml
 
 # ============================================================
-# 运行时生成的数据
+# 运行时生成的数据（统一在 data/ 下）
 # ============================================================
-# SQLite 元数据（首次启动自动建表）
+# data/ 目录本身及其中的 cfg.yml.template 提交到 git，
+# 本地配置与运行时数据不提交。
+/data/cfg.yml
+/data/cfg.db
+/data/cfg.db-wal
+/data/cfg.db-shm
+/data/vdb/
+/data/upload_doc/
+/data/log/
+
+# 兼容历史遗留的根目录数据文件
+cfg.yml
 cfg.db
 cfg.db-wal
 cfg.db-shm
-
-# 本地向量库 / 上传文件 / 日志（仅项目根目录，锚定避免误伤 internal/vdb/ 源码）
 /vdb/
 /upload_doc/
 /log/

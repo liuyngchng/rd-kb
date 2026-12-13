@@ -167,17 +167,26 @@ func (h *customHandler) WithGroup(name string) slog.Handler {
 }
 
 // Init 初始化日志：控制台 + 按日滚动的日志文件，滚动后旧文件自动 gzip 压缩。
-// 日志文件: log/app.YYYY-MM-DD.log；滚动后的旧文件压缩为 log/app.YYYY-MM-DD.log.gz。
+// 日志文件: data/log/app.YYYY-MM-DD.log；滚动后的旧文件压缩为 data/log/app.YYYY-MM-DD.log.gz。
 // app.log 为当前文件的软链接。
 func Init(debug bool) error {
+	// 确保日志目录存在
+	if err := os.MkdirAll("data/log", 0755); err != nil {
+		return fmt.Errorf("创建日志目录失败: %w", err)
+	}
+
 	// 按日滚动的日志 writer
 	fileWriter, err := rotatelogs.New(
-		"log/app.%Y-%m-%d.log",
-		rotatelogs.WithLinkName("log/app.log"),
+		"data/log/app.%Y-%m-%d.log",
+		rotatelogs.WithLinkName("data/log/app.log"),
 		rotatelogs.WithRotationTime(24*time.Hour),
 		rotatelogs.WithMaxAge(30*24*time.Hour), // 保留 30 天
 		rotatelogs.WithHandler(rotatelogs.HandlerFunc(func(e rotatelogs.Event) {
 			if fe, ok := e.(*rotatelogs.FileRotatedEvent); ok {
+				// 启动初始化时的首次触发没有上一个文件（PreviousFile 为空），跳过。
+				if fe.PreviousFile() == "" {
+					return
+				}
 				if err := gzipFile(fe.PreviousFile()); err != nil {
 					slog.Warn("logger_gzip_rotated_file_failed", "file", fe.PreviousFile(), "error", err)
 				}

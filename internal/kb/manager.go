@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	VdbDir           = "./vdb"
-	UploadDir        = "./upload_doc"
+	VdbDir           = "data/vdb"
+	UploadDir        = "data/upload_doc"
 	FilePollInterval = 5 * time.Second
 	workerLockKey    = "worker:file_processor:lock"
 	workerLockTTL    = 60 * time.Second // 锁有效期，防止 worker 崩溃后死锁

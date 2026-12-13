@@ -137,7 +137,7 @@ func (s *S3FileStore) DownloadToTemp(path string) (string, func(), error) {
 		return "", nil, err
 	}
 
-	// 在 upload_doc 目录创建临时文件
+	// 在上传文件目录创建临时文件
 	if err := os.MkdirAll(UploadDir, 0755); err != nil {
 		return "", nil, fmt.Errorf("mkdir for temp file: %w", err)
 	}

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"rd-kb/internal/model"
 
@@ -10,7 +11,14 @@ import (
 )
 
 // Load 从 YAML 文件加载配置并填充默认值。
+// 若 path 含父目录（如 data/cfg.yml），自动创建父目录，便于首次启动。
 func Load(path string) (*model.Config, error) {
+	if dir := filepath.Dir(path); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("创建配置目录失败: %w", err)
+		}
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)

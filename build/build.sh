@@ -102,9 +102,9 @@ trap 'rm -rf "$BUILD_DIR"' EXIT
 
 cp "$PROJECT_ROOT/$BINARY" "$BUILD_DIR/"
 cp "$SCRIPT_DIR/Dockerfile" "$BUILD_DIR/"
-cp "$PROJECT_ROOT/cfg.yml.template" "$BUILD_DIR/cfg.yml.template"
+cp "$PROJECT_ROOT/data/cfg.yml.template" "$BUILD_DIR/cfg.yml.template"
 
-# dt / vdb 是运行时生成目录，Dockerfile 已用 mkdir 创建，无需拷贝源目录。
+# vdb / upload_doc / log 是运行时生成目录，Dockerfile 已用 mkdir 创建，无需拷贝源目录。
 
 # ── Step 3: 构建镜像 ────────────────────────────────────────────
 echo ""
@@ -129,6 +129,6 @@ printf " 总耗时: %dm %ds\n" $(( BUILD_ELAPSED / 60 )) $(( BUILD_ELAPSED % 60 
 echo "============================================"
 echo ""
 echo " 运行容器:"
-echo "   docker run -d -p 20004:20004 -v \$(pwd)/cfg.yml:/opt/rd-kb/cfg.yml $FULL_IMAGE"
+echo "   docker run -d -p 20004:20004 -v \$(pwd)/data:/opt/rd-kb/data $FULL_IMAGE"
 echo ""
 echo " 交付（导出镜像 + 部署包）: ./build/delivery.sh"

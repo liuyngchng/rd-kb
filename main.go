@@ -22,7 +22,7 @@ import (
 )
 
 func main() {
-	cfg, err := config.Load("cfg.yml")
+	cfg, err := config.Load("data/cfg.yml")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "加载配置文件失败: %v\n", err)
 		os.Exit(1)
@@ -48,7 +48,7 @@ func main() {
 		}
 		metaStore = ms
 	default:
-		ss, err := store.NewSQLiteStore("cfg.db")
+		ss, err := store.NewSQLiteStore("data/cfg.db")
 		if err != nil {
 			slog.Error("main_sqlite_init_failed", "error", err)
 			os.Exit(1)

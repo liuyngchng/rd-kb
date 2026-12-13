@@ -58,7 +58,7 @@ mkdir -p "$DATA_DIR/vdb" "$DATA_DIR/upload_doc" "$DATA_DIR/log"
 
 # 首次部署时若 cfg.yml 不存在，从模板复制
 if [[ ! -f "$DATA_DIR/cfg.yml" ]]; then
-  cp "$SCRIPT_DIR/cfg.yml.template" "$DATA_DIR/cfg.yml"
+  cp "$SCRIPT_DIR/data/cfg.yml.template" "$DATA_DIR/cfg.yml"
   echo "[deploy] 已从模板创建 $DATA_DIR/cfg.yml，请编辑后再启动"
 fi
 
@@ -70,11 +70,7 @@ echo "[deploy] 创建容器 $CONTAINER (端口 $PORT)"
 docker run -dit --name "$CONTAINER" \
   --restart unless-stopped \
   -p "$PORT:20004" \
-  -v "$DATA_DIR/cfg.yml:/opt/rd-kb/cfg.yml" \
-  -v "$DATA_DIR/cfg.db:/opt/rd-kb/cfg.db" \
-  -v "$DATA_DIR/vdb:/opt/rd-kb/vdb" \
-  -v "$DATA_DIR/upload_doc:/opt/rd-kb/upload_doc" \
-  -v "$DATA_DIR/log:/opt/rd-kb/log" \
+  -v "$DATA_DIR:/opt/rd-kb/data" \
   "$IMAGE"
 
 echo ""

@@ -53,7 +53,7 @@ tar -czf "$DEPLOY_FILE" \
   -C "$SCRIPT_DIR" \
   build/deploy.sh \
   build/deploy-host.sh \
-  cfg.yml.template
+  data/cfg.yml.template
 ls -lh "$DEPLOY_FILE"
 
 echo ""

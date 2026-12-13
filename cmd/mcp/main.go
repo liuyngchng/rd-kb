@@ -88,11 +88,11 @@ func slogLevel() slog.Level {
 	}
 }
 
-// initKB 加载配置并构建 kb.Manager。配置文件路径由环境变量 RD_KB_CFG 指定，默认 cfg.yml。
+// initKB 加载配置并构建 kb.Manager。配置文件路径由环境变量 RD_KB_CFG 指定，默认 data/cfg.yml。
 func initKB() (*model.Config, *kb.Manager, func(), error) {
 	cfgPath := os.Getenv("RD_KB_CFG")
 	if cfgPath == "" {
-		cfgPath = "cfg.yml"
+		cfgPath = "data/cfg.yml"
 	}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -108,7 +108,7 @@ func initKB() (*model.Config, *kb.Manager, func(), error) {
 		}
 		metaStore = ms
 	default:
-		ss, err := store.NewSQLiteStore("cfg.db")
+		ss, err := store.NewSQLiteStore("data/cfg.db")
 		if err != nil {
 			return nil, nil, nil, err
 		}

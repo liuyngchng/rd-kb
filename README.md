@@ -27,7 +27,10 @@ rd-kb/
 ├── cmd/admin/            # 运维 CLI（签发/吊销/列出用户 API Key）
 ├── cmd/importer/         # 批量导入 CLI（目录 / 数据库 → 服务端上传）
 ├── build/                # Docker 打包（Dockerfile + build.sh）
-├── cfg.yml.template      # 配置模板
+├── data/
+│   ├── cfg.yml.template  # 配置模板（提交）
+│   ├── cfg.yml           # 本地配置（不提交，从模板复制）
+│   └── (cfg.db / vdb / upload_doc / log)  # 运行时数据（不提交）
 ├── go.mod / go.sum
 └── internal/
     ├── config/           # YAML 配置加载
@@ -58,10 +61,10 @@ rd-kb/
 ### 2. 配置
 
 ```bash
-cp cfg.yml.template cfg.yml
+cp data/cfg.yml.template data/cfg.yml
 ```
 
-编辑 `cfg.yml`，至少配置：
+编辑 `data/cfg.yml`，至少配置：
 
 ```yaml
 api:
@@ -96,7 +99,7 @@ go build -o rd-kb .
 
 默认监听 `http://localhost:20004`，`/health` 返回 `{"status":"ok"}`。
 
-SQLite 元数据（`cfg.db`）与本地向量数据（`./vdb/`）会在首次启动时自动创建。
+SQLite 元数据（`data/cfg.db`）与本地向量数据（`data/vdb/`）会在首次启动时自动创建。
 
 ## 网页控制台（用户 / API Key / MCP 配置）
 
@@ -360,7 +363,7 @@ go build -o rd-kb-mcp ./cmd/mcp
 > 工具参数不再接受 `uid`，避免模型自报他人身份越权。
 > 知识库为共享池，所有认证用户看到的列表一致；`uid` 仅用于审计。
 
-日志写 stderr，stdout 仅输出 JSON-RPC 消息。stdio 配置路径通过 `RD_KB_CFG` 指定（默认 `cfg.yml`）。
+日志写 stderr，stdout 仅输出 JSON-RPC 消息。stdio 配置路径通过 `RD_KB_CFG` 指定（默认 `data/cfg.yml`）。
 
 ## 批量导入
 

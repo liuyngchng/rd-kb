@@ -22,10 +22,10 @@ WORKDIR /opt/rd-kb
 
 # 静态二进制 + 配置模板
 COPY rd-kb .
-COPY cfg.yml.template ./cfg.yml.template
+COPY cfg.yml.template ./data/cfg.yml.template
 
-# 运行时数据目录：SQLite 元数据 cfg.db、本地向量库 ./vdb、上传文件 ./upload_doc、日志 ./log
-RUN mkdir -p log upload_doc vdb
+# 运行时数据目录：SQLite 元数据 cfg.db、本地向量库 vdb、上传文件 upload_doc、日志 log
+RUN mkdir -p data/log data/upload_doc data/vdb
 
 EXPOSE 20004
 

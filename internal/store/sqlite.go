@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"rd-kb/internal/model"
@@ -17,7 +19,14 @@ type SQLiteStore struct {
 
 // NewSQLiteStore 打开 SQLite 数据库（不存在则自动创建）。
 // migrate 使用 CREATE TABLE IF NOT EXISTS，因此空库首次启动会自动建表。
+// 若 dbPath 含父目录（如 data/cfg.db），自动创建父目录。
 func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
+	if dir := filepath.Dir(dbPath); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, fmt.Errorf("创建数据库目录失败: %w", err)
+		}
+	}
+
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("打开数据库失败: %w", err)

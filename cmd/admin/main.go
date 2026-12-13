@@ -9,7 +9,7 @@
 //	rd-kb-admin list    -uid alice
 //	rd-kb-admin revoke  -id 1 -uid alice
 //
-// 配置文件路径由 RD_KB_CFG 指定，默认 cfg.yml。
+// 配置文件路径由 RD_KB_CFG 指定，默认 data/cfg.yml。
 package main
 
 import (
@@ -32,7 +32,7 @@ func main() {
 
 	cfgPath := os.Getenv("RD_KB_CFG")
 	if cfgPath == "" {
-		cfgPath = "cfg.yml"
+		cfgPath = "data/cfg.yml"
 	}
 
 	metaStore, err := openStore(cfgPath)
@@ -76,7 +76,7 @@ func usage() {
   user reset  重置用户密码并重新要求首次登录改密；不指定 -password 则自动生成随机密码
 
 配置:
-  通过 RD_KB_CFG 指定 cfg.yml（默认 ./cfg.yml），
+  通过 RD_KB_CFG 指定 cfg.yml（默认 ./data/cfg.yml），
   直接读写与主服务相同的元数据存储。
 `)
 }
@@ -94,7 +94,7 @@ func openStore(cfgPath string) (store.MetaStore, error) {
 		}
 		return store.NewMySQLStore(cfg.MySQL.DSN)
 	default:
-		return store.NewSQLiteStore("cfg.db")
+		return store.NewSQLiteStore("data/cfg.db")
 	}
 }
 
