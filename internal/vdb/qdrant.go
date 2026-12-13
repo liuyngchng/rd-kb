@@ -2,6 +2,7 @@ package vdb
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -37,13 +38,19 @@ type QdrantStore struct {
 }
 
 // NewQdrantStore 创建 Qdrant 向量存储连接
-func NewQdrantStore(host string, port int, apiKey string, useTLS bool, vdbID int64) (*QdrantStore, error) {
+func NewQdrantStore(host string, port int, apiKey string, useTLS bool, insecureSkipVerify bool, vdbID int64) (*QdrantStore, error) {
 	ctx := context.Background()
 	addr := fmt.Sprintf("%s:%d", host, port)
 
 	var opts []grpc.DialOption
 	if useTLS {
-		opts = append(opts, grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(nil, "")))
+		tlsCfg := &tls.Config{}
+		if insecureSkipVerify {
+			// 等价于 curl -k：仍加密传输，但不校验服务端证书。
+			// 仅用于自签证书环境，公网请保持关闭。
+			tlsCfg.InsecureSkipVerify = true
+		}
+		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)))
 	} else {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}

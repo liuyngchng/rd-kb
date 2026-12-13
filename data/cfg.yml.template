@@ -66,6 +66,9 @@ qdrant:
   port: 6334
   api_key: ""
   use_tls: false
+  # 跳过 TLS 证书校验（等价于 curl -k）。自签证书环境设为 true；
+  # 公网请保持 false，否则存在中间人风险。
+  insecure_skip_verify: false
 
 # ============================================================
 # 知识库参数

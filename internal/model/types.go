@@ -79,6 +79,9 @@ type QdrantConfig struct {
 	Port   int    `yaml:"port"`
 	APIKey string `yaml:"api_key"`
 	UseTLS bool   `yaml:"use_tls"`
+	// InsecureSkipVerify 跳过 TLS 证书校验（等价于 curl -k）。
+	// 仅用于自签证书环境，公网请保持 false，否则存在中间人风险。
+	InsecureSkipVerify bool `yaml:"insecure_skip_verify"`
 }
 
 // MySQLConfig MySQL 数据库配置

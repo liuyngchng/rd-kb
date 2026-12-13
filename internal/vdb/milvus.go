@@ -317,7 +317,7 @@ func New(cfg *model.Config, vdbID int64) (VectorStore, error) {
 			cfg.Qdrant.Port = 6334
 		}
 		slog.Info("vdb_qdrant_init", "host", cfg.Qdrant.Host, "port", cfg.Qdrant.Port)
-		return NewQdrantStore(cfg.Qdrant.Host, cfg.Qdrant.Port, cfg.Qdrant.APIKey, cfg.Qdrant.UseTLS, vdbID)
+		return NewQdrantStore(cfg.Qdrant.Host, cfg.Qdrant.Port, cfg.Qdrant.APIKey, cfg.Qdrant.UseTLS, cfg.Qdrant.InsecureSkipVerify, vdbID)
 
 	default:
 		// "local" 或空

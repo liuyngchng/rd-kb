@@ -86,6 +86,7 @@ qdrant:
   port: 6334          # gRPC 端口
   api_key: ""
   use_tls: false
+  insecure_skip_verify: false   # 自签证书环境设为 true（等价 curl -k）；公网保持 false
 ```
 
 ### 3. 启动
@@ -132,6 +133,7 @@ qdrant:
   port: 6334          # gRPC 端口
   api_key: "..."
   use_tls: true
+  insecure_skip_verify: false   # 自签证书环境设为 true（等价 curl -k）；公网保持 false
 
 oss:
   type: "minio"       # minio / s3 / aliyun
