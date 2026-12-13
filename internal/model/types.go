@@ -227,3 +227,48 @@ type VectorRecord struct {
 	Content string            `json:"content"`
 	Meta    map[string]string `json:"metadata"`
 }
+
+// ============================================================
+// 用户相关
+// ============================================================
+
+// 用户角色常量
+const (
+	RoleAdmin = "admin" // 管理员：可建库/删库/上传，可管理用户
+	RoleUser  = "user"  // 普通用户：只能检索 + 自助签发自己的 key
+)
+
+// User 登录用户（密码只存 bcrypt 哈希，不对外暴露）。
+type User struct {
+	ID            int64      `json:"id"`
+	Username      string     `json:"username"`
+	PasswordHash  string     `json:"-"`
+	Role          string     `json:"role"` // "admin" | "user"
+	MustChangePwd bool       `json:"must_change_password"`
+	PwdCreatedAt  *time.Time `json:"-"` // 初始密码签发时间；nil 表示非初始密码
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+// LoginRequest 登录请求
+type LoginRequest struct {
+	Username string `json:"username" binding:"required"`
+	Password string `json:"password" binding:"required"`
+}
+
+// ChangePasswordRequest 修改密码请求（首次强制改密时可不传旧密码）
+type ChangePasswordRequest struct {
+	OldPassword string `json:"old_password"`
+	NewPassword string `json:"new_password" binding:"required"`
+}
+
+// CreateUserRequest 管理员创建用户请求
+type CreateUserRequest struct {
+	Username string `json:"username" binding:"required"`
+	Password string `json:"password" binding:"required"`
+	Role     string `json:"role"` // "admin" | "user"，缺省 "user"
+}
+
+// CreateKeyRequest 自助签发 API Key 请求
+type CreateKeyRequest struct {
+	Name string `json:"name"` // 备注名，如 "claude-desktop"
+}

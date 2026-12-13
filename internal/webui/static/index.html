@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/css/font-awesome.all.min.css">
+    <link rel="stylesheet" href="/static/css/admin.css">
+    <title>rd-kb</title>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1><i class="fas fa-database"></i> <span>rd-kb</span></h1>
+        <p>知识库检索服务 · 控制台</p>
+        <div class="header-actions">
+            <span id="headerUser" style="font-size:0.9rem;opacity:0.9;margin-right:6px;"></span>
+            <button class="header-btn" onclick="openChangePwd()"><i class="fas fa-key"></i> 修改密码</button>
+            <button class="header-btn" onclick="doLogout()"><i class="fas fa-sign-out-alt"></i> 退出登录</button>
+        </div>
+    </header>
+
+    <div class="cfg-layout">
+        <nav class="cfg-sidebar" id="cfgSidebar"></nav>
+
+        <div class="cfg-content">
+            <!-- ========== API Key 管理 ========== -->
+            <div class="cfg-section" id="section-keys">
+                <h2><i class="fas fa-key"></i> API Key</h2>
+                <p>API Key 用于 MCP 客户端（智能体 / CLI 工具）连接知识库检索服务。创建后明文仅显示一次，请立即保存或下载 MCP 配置。</p>
+                <div style="display:flex;gap:12px;align-items:center;margin-bottom:20px;">
+                    <input type="text" id="newKeyName" placeholder="备注名，如 claude-desktop" style="flex:1;max-width:360px;padding:10px 14px;border:2px solid #e0e3e8;border-radius:8px;font-size:0.9rem;">
+                    <button class="cfg-btn cfg-btn-save" onclick="createKey()"><i class="fas fa-plus"></i> 创建 Key</button>
+                </div>
+                <div class="table-scroll">
+                    <table class="result-table">
+                        <thead><tr><th class="col-seq">序号</th><th>备注名</th><th>Key</th><th>状态</th><th class="col-date">创建时间</th><th class="col-action">操作</th></tr></thead>
+                        <tbody id="keysTbody"><tr><td colspan="6" style="text-align:center;color:#999;">加载中...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ========== MCP 配置 ========== -->
+            <div class="cfg-section" id="section-mcp">
+                <h2><i class="fas fa-plug"></i> MCP 配置</h2>
+                <p>粘贴 API Key 明文，生成可导入智能体客户端（如 Claude Code、桌面智能体）的 MCP 配置 JSON。配置中的 URL 按当前访问地址自动生成。</p>
+                <div class="form-g" style="max-width:640px;">
+                    <label>API Key（明文）</label>
+                    <input type="text" id="mcpApiKey" placeholder="粘贴 sk- 开头的完整 Key" style="width:100%;">
+                </div>
+                <div style="display:flex;gap:12px;margin-bottom:20px;">
+                    <button class="cfg-btn cfg-btn-save" onclick="generateMcpConfig()"><i class="fas fa-file-code"></i> 生成配置</button>
+                    <button class="cfg-btn cfg-btn-reset" id="downloadMcpBtn" style="display:none;" onclick="downloadMcpConfig()"><i class="fas fa-download"></i> 下载 JSON</button>
+                </div>
+                <div id="mcpConfigResult" style="max-width:720px;"></div>
+            </div>
+
+            <!-- ========== 用户管理（仅管理员可见） ========== -->
+            <div class="cfg-section" id="section-users">
+                <h2><i class="fas fa-users"></i> 用户管理</h2>
+                <p>创建用户账号。用户创建后可登录本控制台，自助创建 API Key 并下载 MCP 配置。</p>
+                <div style="display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap;align-items:flex-end;">
+                    <div class="form-g" style="margin-bottom:0;">
+                        <label>用户名</label>
+                        <input type="text" id="newUserName" placeholder="用户名" style="max-width:200px;">
+                    </div>
+                    <div class="form-g" style="margin-bottom:0;">
+                        <label>密码</label>
+                        <input type="password" id="newUserPwd" placeholder="密码" style="max-width:200px;">
+                    </div>
+                    <div class="form-g" style="margin-bottom:0;">
+                        <label>角色</label>
+                        <select id="newUserRole" style="max-width:150px;padding:10px 14px;border:2px solid #e0e3e8;border-radius:8px;font-size:0.9rem;">
+                            <option value="user">普通用户</option>
+                            <option value="admin">管理员</option>
+                        </select>
+                    </div>
+                    <button class="cfg-btn cfg-btn-save" onclick="addUser()"><i class="fas fa-plus"></i> 添加用户</button>
+                </div>
+                <div class="table-scroll">
+                    <table class="result-table">
+                        <thead><tr><th class="col-seq">序号</th><th>用户名</th><th>角色</th><th class="col-date">创建时间</th><th class="col-action">操作</th></tr></thead>
+                        <tbody id="usersTbody"><tr><td colspan="5" style="text-align:center;color:#999;">加载中...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 创建 Key 成功弹窗（展示明文 + 一键生成 MCP 配置） -->
+    <div id="keyModal" class="modal-overlay">
+        <div class="modal-sm">
+            <h3><i class="fas fa-key"></i> Key 创建成功</h3>
+            <p style="color:#888;font-size:0.85rem;margin-bottom:12px;">明文仅显示这一次，请立即保存或下载 MCP 配置。</p>
+            <div class="key-reveal">
+                备注名：<span id="keyModalName"></span><br>
+                Key：<span class="key-value" id="keyModalValue"></span>
+            </div>
+            <div class="modal-actions">
+                <button class="cfg-btn cfg-btn-reset" onclick="copyKey()"><i class="fas fa-copy"></i> 复制 Key</button>
+                <button class="cfg-btn cfg-btn-save" onclick="fromKeyModalToMcp()"><i class="fas fa-file-code"></i> 生成 MCP 配置</button>
+                <button class="cfg-btn cfg-btn-reset" onclick="closeKeyModal()">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 修改密码弹窗 -->
+    <div id="changePwdModal" class="modal-overlay" onclick="if(event.target===this)closeChangePwd()">
+        <div class="modal-sm">
+            <h3><i class="fas fa-key"></i> 修改密码</h3>
+            <div class="pwd-modal-error" id="changePwdError" style="display:none;"></div>
+            <form id="changePwdForm">
+                <div class="pwd-field">
+                    <label>当前密码</label>
+                    <div class="pwd-input-wrap">
+                        <input type="password" id="curPwd" autocomplete="current-password" required>
+                        <i class="fas fa-eye pwd-eye" onclick="togglePwd(this)" title="显示/隐藏"></i>
+                    </div>
+                </div>
+                <div class="pwd-field">
+                    <label>新密码</label>
+                    <div class="pwd-input-wrap">
+                        <input type="password" id="newPwd" autocomplete="new-password" required>
+                        <i class="fas fa-eye pwd-eye" onclick="togglePwd(this)" title="显示/隐藏"></i>
+                    </div>
+                    <div class="pwd-hint">至少 8 位</div>
+                </div>
+                <div class="pwd-field">
+                    <label>确认新密码</label>
+                    <div class="pwd-input-wrap">
+                        <input type="password" id="confirmPwd" autocomplete="new-password" required>
+                        <i class="fas fa-eye pwd-eye" onclick="togglePwd(this)" title="显示/隐藏"></i>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="cfg-btn cfg-btn-reset" onclick="closeChangePwd()">取消</button>
+                    <button type="submit" class="cfg-btn cfg-btn-save"><i class="fas fa-check"></i> 确认修改</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="toast" class="cfg-toast"></div>
+</div>
+
+<script src="/static/js/index.js"></script>
+</body>
+</html>

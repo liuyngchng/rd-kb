@@ -89,6 +89,17 @@ func (s *MySQLStore) migrate() error {
 			UNIQUE KEY uk_api_keys_key_hash (key_hash),
 			INDEX idx_api_keys_uid (uid)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+		CREATE TABLE IF NOT EXISTS users (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY,
+			username VARCHAR(255) NOT NULL,
+			password_hash VARCHAR(255) NOT NULL DEFAULT '',
+			role VARCHAR(32) NOT NULL DEFAULT 'user',
+			must_change_pwd TINYINT NOT NULL DEFAULT 0,
+			pwd_created_at DATETIME NULL,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE KEY uk_users_username (username)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 		`
 	_, err := s.db.Exec(schema)
 	return err
@@ -291,5 +302,99 @@ func (s *MySQLStore) ListAPIKeys(uid string) ([]model.APIKey, error) {
 // RevokeAPIKey 吊销指定用户的 API Key。
 func (s *MySQLStore) RevokeAPIKey(id int64, uid string) error {
 	_, err := s.db.Exec("UPDATE api_keys SET revoked = 1 WHERE id = ? AND uid = ?", id, uid)
+	return err
+}
+
+// ============================================================
+// 用户 CRUD
+// ============================================================
+
+// CreateUser 创建用户。
+func (s *MySQLStore) CreateUser(user *model.User) (int64, error) {
+	mustChange := 0
+	if user.MustChangePwd {
+		mustChange = 1
+	}
+	var pwdCreatedAt any
+	if user.PwdCreatedAt != nil {
+		pwdCreatedAt = *user.PwdCreatedAt
+	}
+	result, err := s.db.Exec(
+		`INSERT INTO users (username, password_hash, role, must_change_pwd, pwd_created_at)
+		 VALUES (?, ?, ?, ?, ?)`,
+		user.Username, user.PasswordHash, user.Role, mustChange, pwdCreatedAt,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("创建用户失败: %w", err)
+	}
+	return result.LastInsertId()
+}
+
+// GetUserByUsername 按用户名查询用户。
+func (s *MySQLStore) GetUserByUsername(username string) (*model.User, error) {
+	row := s.db.QueryRow(
+		`SELECT id, username, password_hash, role, must_change_pwd, pwd_created_at, created_at
+		 FROM users WHERE username = ?`, username,
+	)
+	u, err := scanUser(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return u, err
+}
+
+// GetUserByID 按 ID 查询用户。
+func (s *MySQLStore) GetUserByID(id int64) (*model.User, error) {
+	row := s.db.QueryRow(
+		`SELECT id, username, password_hash, role, must_change_pwd, pwd_created_at, created_at
+		 FROM users WHERE id = ?`, id,
+	)
+	u, err := scanUser(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return u, err
+}
+
+// ListUsers 列出所有用户（按创建时间倒序）。
+func (s *MySQLStore) ListUsers() ([]model.User, error) {
+	rows, err := s.db.Query(
+		`SELECT id, username, password_hash, role, must_change_pwd, pwd_created_at, created_at
+		 FROM users ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanUserList(rows)
+}
+
+// UpdateUserPassword 更新用户密码哈希，并清除强制改密标记。
+func (s *MySQLStore) UpdateUserPassword(id int64, passwordHash string) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET password_hash = ?, must_change_pwd = 0, pwd_created_at = NULL WHERE id = ?`,
+		passwordHash, id,
+	)
+	return err
+}
+
+// ResetUserPassword 重置用户密码并重新要求强制改密（用于 admin 找回初始密码）。
+func (s *MySQLStore) ResetUserPassword(id int64, passwordHash string, pwdCreatedAt time.Time) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET password_hash = ?, must_change_pwd = 1, pwd_created_at = ? WHERE id = ?`,
+		passwordHash, pwdCreatedAt, id,
+	)
+	return err
+}
+
+// UpdateUserRole 更新用户角色。
+func (s *MySQLStore) UpdateUserRole(id int64, role string) error {
+	_, err := s.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, role, id)
+	return err
+}
+
+// DeleteUser 删除用户。
+func (s *MySQLStore) DeleteUser(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, id)
 	return err
 }

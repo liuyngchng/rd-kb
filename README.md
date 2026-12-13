@@ -16,6 +16,7 @@
 - 混合检索：dense 语义向量 + sparse 关键词向量，RRF 融合
 - 可选 rerank 重排序（结构化检索接口强制要求）
 - 每用户 API Key + 管理员角色（普通 key 检索，管理员 key 可管理）
+- 网页控制台：登录 / 用户管理 / API Key 自助签发 / MCP 配置下载
 
 ## 目录结构
 
@@ -30,17 +31,19 @@ rd-kb/
 ├── go.mod / go.sum
 └── internal/
     ├── config/           # YAML 配置加载
-    ├── auth/             # API Key 生成/哈希校验 + 连接层身份传递
+    ├── auth/             # API Key 生成/哈希校验 + 密码 + 会话 + 连接层身份传递
+    ├── bootstrap/        # 内置 admin 账户引导（首启生成随机密码）
     ├── mcp/              # MCP 核心（JSON-RPC dispatch，stdio/HTTP 共用）
     ├── embedding/        # Embedding 客户端（OpenAI 兼容）
     ├── rerank/           # Rerank 客户端（OpenAI/Cohere 兼容）
     ├── sparse/           # 中文分词 + sparse 向量生成
     ├── vdb/              # 向量存储后端（local/milvus/qdrant）
     ├── kb/               # 知识库管理器（切分/入库/检索/worker）
-    ├── store/            # 元数据存储（SQLite/MySQL，含 api_keys 表）
+    ├── store/            # 元数据存储（SQLite/MySQL，含 users 与 api_keys 表）
     ├── redis/            # 分布式文件处理锁（集群场景，当前未启用）
     ├── model/            # 领域类型
-    ├── handler/          # HTTP API（含 API Key 认证）
+    ├── handler/          # HTTP API（含 API Key 认证 + 网页后台）
+    ├── webui/            # 网页后台静态资源（登录页/控制台，embed 进二进制）
     └── logger/           # 日志
 ```
 
@@ -94,6 +97,21 @@ go build -o rd-kb .
 默认监听 `http://localhost:20004`，`/health` 返回 `{"status":"ok"}`。
 
 SQLite 元数据（`cfg.db`）与本地向量数据（`./vdb/`）会在首次启动时自动创建。
+
+## 网页控制台（用户 / API Key / MCP 配置）
+
+服务自带网页后台，访问 `http://localhost:20004/` 即跳转到登录页。
+
+- **内置 admin 账户**：首次启动自动创建 `admin`，随机初始密码打印在启动日志中，
+  需在 **2 小时内**登录并修改密码。若逾期，用 CLI 重置：
+  ```bash
+  go build -o rd-kb-admin ./cmd/admin
+  ./rd-kb-admin user reset -username admin
+  ```
+- **无自助注册**：普通用户由 admin 在「用户管理」页创建，创建后即可登录。
+- 登录后用户可：创建/吊销自己的 `sk-` API Key、粘贴 Key 生成并下载 MCP 配置（`mcpServers` JSON）、修改密码。
+- 管理员额外可：创建用户、调整角色、删除用户。
+- 网页会话走 HttpOnly Cookie，与 MCP 用的 `sk-` key 完全分离，吊销 key 不影响网页登录。
 
 ## 云端部署（Qdrant + MySQL + S3）
 

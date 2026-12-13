@@ -3,16 +3,20 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"rd-kb/internal/auth"
+	"rd-kb/internal/bootstrap"
 	"rd-kb/internal/config"
 	"rd-kb/internal/handler"
 	"rd-kb/internal/kb"
 	"rd-kb/internal/logger"
 	mcpsrv "rd-kb/internal/mcp"
 	"rd-kb/internal/store"
+	"rd-kb/internal/webui"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,6 +57,12 @@ func main() {
 	}
 	defer metaStore.Close()
 
+	// 内置 admin 账户引导：首次启动生成随机密码，2 小时内需登录改密。
+	if err := bootstrap.EnsureAdmin(metaStore); err != nil {
+		slog.Error("main_bootstrap_admin_failed", "error", err)
+		os.Exit(1)
+	}
+
 	// 文件存储：单例本地文件系统；后续如需 S3 可在此扩展
 	fileStore := kb.NewLocalFileStore()
 
@@ -64,6 +74,10 @@ func main() {
 
 	h := handler.NewVdbHandler(cfg, kbManager, metaStore)
 
+	// 网页会话存储 + 后台 handler
+	sessions := auth.NewSessionStore()
+	web := handler.NewWebHandler(cfg, metaStore, sessions)
+
 	if !cfg.Server.Debug {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -72,6 +86,49 @@ func main() {
 
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok"})
+	})
+
+	// 静态资源（登录页/管理页/CSS/JS/字体）
+	staticFS := webui.StaticFS()
+	r.StaticFS("/static", staticFS)
+
+	// ============================================================
+	// 网页后台 API（Session Cookie 认证）
+	// ============================================================
+	webAPI := r.Group("/api/web")
+	{
+		webAPI.POST("/login", web.Login)
+		webAPI.GET("/info", web.Info)
+
+		// 以下需登录
+		authed := webAPI.Group("")
+		authed.Use(auth.SessionAuth(sessions))
+		{
+			authed.POST("/logout", web.Logout)
+			authed.GET("/me", web.Me)
+			authed.POST("/change-password", web.ChangePassword)
+
+			// 用户自己的 API Key
+			authed.GET("/keys", web.ListKeys)
+			authed.POST("/keys", web.CreateKey)
+			authed.DELETE("/keys/:id", web.RevokeKey)
+			authed.POST("/mcp-config", web.McpConfig)
+
+			// 用户管理（仅管理员）
+			adminGroup := authed.Group("")
+			adminGroup.Use(handler.AdminOnly())
+			{
+				adminGroup.GET("/users", web.ListUsers)
+				adminGroup.POST("/users", web.CreateUser)
+				adminGroup.PATCH("/users/:id", web.UpdateUserRole)
+				adminGroup.DELETE("/users/:id", web.DeleteUser)
+			}
+		}
+	}
+
+	// 根路径 → 登录页（或已登录跳转管理页，由前端判断）
+	r.GET("/", func(c *gin.Context) {
+		c.Redirect(http.StatusFound, "/static/login.html")
 	})
 
 	api := r.Group("/api/v1")

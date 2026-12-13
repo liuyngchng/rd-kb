@@ -13,13 +13,13 @@ import (
 	"fmt"
 )
 
-// KeyPrefix API Key 明文前缀，便于人工识别。
-const KeyPrefix = "rdkb_"
+// KeyPrefix API Key 明文前缀，便于人工识别（sk- 风格，与常见 API key 一致）。
+const KeyPrefix = "sk-"
 
 // uidContextKey 在请求上下文中携带连接层身份的 key。
 const uidContextKey = "auth.uid"
 
-// GenerateKey 生成一个新的 API Key 明文（如 rdkb_xxxx），返回 (明文, sha256 十六进制哈希)。
+// GenerateKey 生成一个新的 API Key 明文（如 sk-xxxx），返回 (明文, sha256 十六进制哈希)。
 func GenerateKey() (plaintext, hash string, err error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {

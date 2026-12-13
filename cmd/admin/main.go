@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 
 	"rd-kb/internal/auth"
 	"rd-kb/internal/config"
@@ -50,6 +51,8 @@ func main() {
 		runList(metaStore, args)
 	case "revoke":
 		runRevoke(metaStore, args)
+	case "user":
+		runUser(metaStore, args)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -66,9 +69,11 @@ func usage() {
   rd-kb-admin keygen  -uid <uid> [-name <备注>] [-admin]
   rd-kb-admin list    -uid <uid>
   rd-kb-admin revoke  -id <key_id> -uid <uid>
+  rd-kb-admin user reset -username <用户名> [-password <新密码>]
 
 说明:
   -admin   签发管理员 key（可建库/删库/上传）；默认签发普通 key（只能检索）
+  user reset  重置用户密码并重新要求首次登录改密；不指定 -password 则自动生成随机密码
 
 配置:
   通过 RD_KB_CFG 指定 cfg.yml（默认 ./cfg.yml），
@@ -177,6 +182,61 @@ func runRevoke(metaStore store.MetaStore, args map[string]string) {
 		fatal("吊销失败", err)
 	}
 	fmt.Println("已吊销")
+}
+
+// runUser 处理 user 子命令。
+func runUser(metaStore store.MetaStore, args map[string]string) {
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "用法: rd-kb-admin user reset -username <用户名> [-password <新密码>]")
+		os.Exit(1)
+	}
+	sub := os.Args[2]
+	switch sub {
+	case "reset":
+		runUserReset(metaStore, args)
+	default:
+		fmt.Fprintf(os.Stderr, "未知 user 子命令: %s\n", sub)
+		os.Exit(1)
+	}
+}
+
+// runUserReset 重置用户密码并重新要求首次登录改密。
+func runUserReset(metaStore store.MetaStore, args map[string]string) {
+	username := args["username"]
+	if username == "" {
+		fatal("缺少 -username", nil)
+	}
+
+	u, err := metaStore.GetUserByUsername(username)
+	if err != nil {
+		fatal("查询用户失败", err)
+	}
+	if u == nil {
+		fatal("用户不存在: "+username, nil)
+	}
+
+	plain := args["password"]
+	if plain == "" {
+		plain, err = auth.GenerateRandomPassword(16)
+		if err != nil {
+			fatal("生成随机密码失败", err)
+		}
+	}
+
+	hash, err := auth.HashPassword(plain)
+	if err != nil {
+		fatal("密码哈希失败", err)
+	}
+	now := time.Now()
+	if err := metaStore.ResetUserPassword(u.ID, hash, now); err != nil {
+		fatal("重置密码失败", err)
+	}
+
+	printJSON(map[string]any{
+		"username":     username,
+		"new_password": plain,
+		"note":         "新密码仅显示这一次，用户下次登录需修改密码",
+	})
 }
 
 func parseInt(s string) int64 {

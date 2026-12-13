@@ -86,6 +86,16 @@ func (s *SQLiteStore) migrate() error {
 		);
 		CREATE INDEX IF NOT EXISTS idx_api_keys_uid ON api_keys(uid);
 		CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash);
+
+		CREATE TABLE IF NOT EXISTS users (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			username TEXT NOT NULL UNIQUE,
+			password_hash TEXT NOT NULL DEFAULT '',
+			role TEXT NOT NULL DEFAULT 'user',
+			must_change_pwd INTEGER NOT NULL DEFAULT 0,
+			pwd_created_at DATETIME,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
 		`
 	_, err := s.db.Exec(schema)
 	return err
@@ -292,8 +302,129 @@ func (s *SQLiteStore) RevokeAPIKey(id int64, uid string) error {
 }
 
 // ============================================================
+// 用户 CRUD
+// ============================================================
+
+// CreateUser 创建用户。
+func (s *SQLiteStore) CreateUser(user *model.User) (int64, error) {
+	mustChange := 0
+	if user.MustChangePwd {
+		mustChange = 1
+	}
+	var pwdCreatedAt any
+	if user.PwdCreatedAt != nil {
+		pwdCreatedAt = *user.PwdCreatedAt
+	}
+	result, err := s.db.Exec(
+		`INSERT INTO users (username, password_hash, role, must_change_pwd, pwd_created_at)
+		 VALUES (?, ?, ?, ?, ?)`,
+		user.Username, user.PasswordHash, user.Role, mustChange, pwdCreatedAt,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("创建用户失败: %w", err)
+	}
+	return result.LastInsertId()
+}
+
+// GetUserByUsername 按用户名查询用户。
+func (s *SQLiteStore) GetUserByUsername(username string) (*model.User, error) {
+	row := s.db.QueryRow(
+		`SELECT id, username, password_hash, role, must_change_pwd, pwd_created_at, created_at
+		 FROM users WHERE username = ?`, username,
+	)
+	u, err := scanUser(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return u, err
+}
+
+// GetUserByID 按 ID 查询用户。
+func (s *SQLiteStore) GetUserByID(id int64) (*model.User, error) {
+	row := s.db.QueryRow(
+		`SELECT id, username, password_hash, role, must_change_pwd, pwd_created_at, created_at
+		 FROM users WHERE id = ?`, id,
+	)
+	u, err := scanUser(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return u, err
+}
+
+// ListUsers 列出所有用户（按创建时间倒序）。
+func (s *SQLiteStore) ListUsers() ([]model.User, error) {
+	rows, err := s.db.Query(
+		`SELECT id, username, password_hash, role, must_change_pwd, pwd_created_at, created_at
+		 FROM users ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanUserList(rows)
+}
+
+// UpdateUserPassword 更新用户密码哈希，并清除强制改密标记。
+func (s *SQLiteStore) UpdateUserPassword(id int64, passwordHash string) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET password_hash = ?, must_change_pwd = 0, pwd_created_at = NULL WHERE id = ?`,
+		passwordHash, id,
+	)
+	return err
+}
+
+// ResetUserPassword 重置用户密码并重新要求强制改密（用于 admin 找回初始密码）。
+func (s *SQLiteStore) ResetUserPassword(id int64, passwordHash string, pwdCreatedAt time.Time) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET password_hash = ?, must_change_pwd = 1, pwd_created_at = ? WHERE id = ?`,
+		passwordHash, pwdCreatedAt, id,
+	)
+	return err
+}
+
+// UpdateUserRole 更新用户角色。
+func (s *SQLiteStore) UpdateUserRole(id int64, role string) error {
+	_, err := s.db.Exec(`UPDATE users SET role = ? WHERE id = ?`, role, id)
+	return err
+}
+
+// DeleteUser 删除用户。
+func (s *SQLiteStore) DeleteUser(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, id)
+	return err
+}
+
+// ============================================================
 // 辅助函数
 // ============================================================
+
+func scanUser(row interface{ Scan(dest ...any) error }) (*model.User, error) {
+	var u model.User
+	var mustChange int
+	var pwdCreatedAt sql.NullTime
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &mustChange, &pwdCreatedAt, &u.CreatedAt); err != nil {
+		return nil, err
+	}
+	u.MustChangePwd = mustChange != 0
+	if pwdCreatedAt.Valid {
+		t := pwdCreatedAt.Time
+		u.PwdCreatedAt = &t
+	}
+	return &u, nil
+}
+
+func scanUserList(rows *sql.Rows) ([]model.User, error) {
+	var users []model.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, *u)
+	}
+	return users, rows.Err()
+}
 
 func scanVdbInfo(row *sql.Row) (*model.VdbInfo, error) {
 	var v model.VdbInfo

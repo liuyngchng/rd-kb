@@ -20,8 +20,10 @@ cfg.db-shm
 # 编译与交付产物
 # ============================================================
 rd-kb
+rd-kb-admin
 rd-kb-mcp
 rd-kb.exe
+rd-kb-admin.exe
 
 # 交付产物（delivery.sh 生成）
 rd-kb.0.1.0.*.tar
