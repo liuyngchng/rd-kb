@@ -513,9 +513,6 @@ th.col-seq { text-align: center; }
 /* Key 列：固定宽度。key 文本容器用 51ch（完整 sk-+48hex 等宽字符恰好放下，不截断），
    眼睛/复制图标锚定在容器右侧固定位置，展开/隐藏时图标不移动。 */
 .col-key {
-    width: 620px;
-    min-width: 620px;
-    max-width: 620px;
     white-space: nowrap;
 }
 .col-key .key-text {
@@ -527,9 +524,22 @@ th.col-seq { text-align: center; }
 }
 .col-key .key-btn {
     white-space: nowrap;
-    margin-left: 6px;
+    margin-left: 4px;
     vertical-align: middle;
+    padding: 4px 8px;
 }
+
+/* API Key 表格：table-layout fixed，精确分配列宽，避免总宽溢出产生横向滚动条。 */
+#keysTable {
+    table-layout: fixed;
+    width: 100%;
+}
+#keysTable th:nth-child(1) { width: 48px; }   /* 序号 */
+#keysTable th:nth-child(2) { width: 110px; }  /* 备注名 */
+#keysTable th:nth-child(3) { width: 530px; }  /* Key（51ch + 两个图标 + padding） */
+#keysTable th:nth-child(4) { width: 72px; }   /* 状态 */
+#keysTable th:nth-child(5) { width: 165px; }  /* 创建时间 */
+#keysTable th:nth-child(6) { width: 60px; }   /* 操作 */
 
 /* 状态徽章 */
 .badge {

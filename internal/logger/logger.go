@@ -288,7 +288,7 @@ func GinLogger() gin.HandlerFunc {
 			slog.String("method", method),
 			slog.String("path", path),
 			slog.String("query", query),
-			slog.String("ip", clientIP),
+			slog.String("from_ip", clientIP),
 			slog.Duration("latency", latency),
 			slog.Int("size", c.Writer.Size()),
 		)
