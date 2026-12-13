@@ -141,7 +141,7 @@ oss:
   bucket: "rd-kb"
 
 auth:
-  api_key: ""         # 留空启用「每用户 API Key」模式
+  encryption_key: "<openssl rand -hex 32 生成>"   # API Key 明文加密密钥
 ```
 
 用 `rd-kb-admin`（或直接连同一 MySQL）签发每个用户的 key；桌面智能体通过 `/mcp` 端点 + Bearer key 接入。
@@ -149,14 +149,15 @@ auth:
 ## API
 
 知识库为**统一共享池**：所有认证用户可检索全部知识库，不存在公开/私有、归属过滤。
-`X-UID` 头仅用于审计（无 key 时也可用它指定身份，便于内网开发）。
+身份（uid）由 API Key 绑定到连接层，用于审计。
 
-### API Key 认证（云端第三方接入）
+### API Key 认证
 
-两种模式：
+所有 `/api/v1/*` 与 `/mcp` 请求**必须携带 API Key**，否则返回 401。
 
-1. **静态 key**（`auth.api_key` 非空）：所有请求用同一个 key，身份走 `X-UID` 头（兼容旧用法，视为管理员）。
-2. **每用户 key**（`auth.api_key` 留空，推荐）：用 `rd-kb-admin keygen` 为每个用户签发独立 key，身份与角色由 key 绑定到连接层。
+API Key 通过网页控制台（登录后自助签发）或 `rd-kb-admin keygen` 创建，形如 `sk-xxxx`，
+存于数据库 `api_keys` 表（明文 AES 加密存储，哈希用于校验）。身份（uid）与角色（普通/管理员）
+由 key 绑定到连接层。
 
 请求时二选一携带：
 
@@ -379,7 +380,7 @@ go build -o rd-kb-importer ./cmd/importer
   -vdb 1 -base http://localhost:20004 -key <api-key>
 ```
 
-- `-key` 传服务端 API Key（推荐，身份随 key 绑定；上传需管理员 key）；无 key 时用 `-uid` 指定 X-UID。
+- `-key` 传服务端 API Key（必填，上传需管理员 key）。
 - `import-db` 目前默认 MySQL 数据源（复用 `go-sql-driver/mysql`），其他库在 `cmd/importer/main.go` 换驱动即可。
 
 ## 配置说明
@@ -388,7 +389,7 @@ go build -o rd-kb-importer ./cmd/importer
 |--------|------|------|
 | `server` | `port` | 监听端口，默认 20004 |
 | `server` | `debug` | 是否开启 debug 日志 |
-| `auth` | `api_key` | API Key，留空免认证，配置后强制校验 |
+| `auth` | `encryption_key` | API Key 明文加密密钥（64 位 hex，`openssl rand -hex 32`） |
 | `store` | `backend` | `sqlite`（默认）/ `mysql` |
 | `api` | `embedding_*` | embedding 接口（必填） |
 | `api` | `rerank_*` | rerank 接口（`/vdb/retrieval` 必填） |

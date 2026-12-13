@@ -23,10 +23,6 @@ type Config struct {
 
 // AuthConfig API 认证配置（云端第三方接入用）
 type AuthConfig struct {
-	// APIKey 静态 API Key。配置后所有 /api/v1/* 接口需携带
-	// Authorization: Bearer <key> 或 X-API-Key: <key>；留空则免认证。
-	APIKey string `yaml:"api_key"`
-
 	// EncryptionKey 用于加密存储用户 API Key 明文的 AES-256 密钥（64 位十六进制）。
 	// 首次启动时可留空，服务会自动生成并提示写入 cfg.yml；之后需保持不变，
 	// 否则历史 key 无法解密查看明文。

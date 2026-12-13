@@ -5,7 +5,7 @@
 //   - import-db ：连接数据库，按 SQL 查询每行生成一条文档。
 //
 // 导入通过服务端的 /api/v1/vdb/upload HTTP 接口完成（异步入库），因此 CLI 依赖
-// 一个已运行的 rd-kb 服务。身份通过服务端 API Key 或 X-UID 头传递。
+// 一个已运行的 rd-kb 服务。服务端强制 API Key 认证，必须用 -key 传管理员 key。
 //
 // 用法:
 //
@@ -80,14 +80,13 @@ func usage() {
 	fmt.Print(`rd-kb-importer 批量导入工具
 
 用法:
-  import-dir -dir <目录> -vdb <知识库ID> [-base <服务地址>] [-key <API Key>] [-uid <调用方>]
+  import-dir -dir <目录> -vdb <知识库ID> [-base <服务地址>] -key <API Key>
   import-db  -dsn <DSN> -sql <查询> -title <主键列> -vdb <知识库ID>
-             [-base <服务地址>] [-key <API Key>] [-uid <调用方>]
+             [-base <服务地址>] -key <API Key>
 
 说明:
   -base    rd-kb 服务地址，默认 http://localhost:20004
-  -key     服务端 API Key（推荐，绑定到该 key 对应用户）
-  -uid     无 API Key 时的 X-UID 身份，默认 default
+  -key     服务端 API Key（必填，上传需管理员 key）
   -title   import-db 时作为文档标题的列（通常是主键列）
 `)
 }
@@ -336,11 +335,10 @@ func doUpload(base string, vdbID int64, contentType string, body *bytes.Buffer, 
 		return err
 	}
 	req.Header.Set("Content-Type", contentType)
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	} else if uid != "" {
-		req.Header.Set("X-UID", uid)
+	if apiKey == "" {
+		return fmt.Errorf("缺少 -key：服务端强制 API Key 认证")
 	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	client := &http.Client{Timeout: 30 * time.Minute}
 	resp, err := client.Do(req)
