@@ -510,6 +510,23 @@ header p {
 th.col-seq { text-align: center; }
 .col-action { white-space: nowrap; text-align: center !important; }
 
+/* Key 列：固定宽度，容纳完整 key（sk- + 48 hex ≈ 51 字符等宽）+ 眼睛/复制图标，
+   展开明文时列宽不跳动。 */
+.col-key {
+    width: 520px;
+    min-width: 520px;
+    max-width: 520px;
+}
+.col-key .key-text {
+    display: inline-block;
+    white-space: nowrap;
+    vertical-align: middle;
+    font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+    max-width: 440px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* 状态徽章 */
 .badge {
     padding: 3px 10px;

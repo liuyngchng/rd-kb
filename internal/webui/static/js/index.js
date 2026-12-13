@@ -109,22 +109,22 @@
                 <tr>
                     <td class="col-seq">${i + 1}</td>
                     <td>${escapeHtml(k.name) || '-'}</td>
-                    <td style="font-family:monospace;">
-                        <span id="key-${k.id}">${escapeHtml(k.key_prefix)}…</span>
+                    <td class="col-key">
+                        <span class="key-text" id="key-${k.id}">${escapeHtml(k.key_prefix)}…</span>
+                        <button class="cfg-btn-sm" onclick="toggleRevealKey(${k.id})" title="查看明文" style="margin-left:8px;">
+                            <i class="fas fa-eye"></i>
+                        </button>
+                        <button class="cfg-btn-sm" onclick="copyKeyText(${k.id})" title="复制明文" style="margin-left:4px;">
+                            <i class="fas fa-copy"></i>
+                        </button>
                     </td>
                     <td>${k.revoked
                         ? '<span class="badge badge-revoked">已吊销</span>'
                         : '<span class="badge badge-active">有效</span>'}</td>
                     <td class="col-date">${fmtTime(k.created_at)}</td>
                     <td class="col-action">
-                        <button class="cfg-btn-sm" onclick="toggleRevealKey(${k.id})" title="查看明文" style="margin-right:6px;">
-                            <i class="fas fa-eye"></i>
-                        </button>
-                        <button class="cfg-btn-sm" onclick="copyKeyText(${k.id})" title="复制明文" style="margin-right:6px;">
-                            <i class="fas fa-copy"></i>
-                        </button>
                         ${k.revoked ? ''
-                            : `<button class="cfg-btn-danger-sm" onclick="revokeKey(${k.id})"><i class="fas fa-ban"></i></button>`}
+                            : `<button class="cfg-btn-danger-sm" onclick="revokeKey(${k.id})" title="吊销"><i class="fas fa-ban"></i></button>`}
                     </td>
                 </tr>`).join('');
         } catch (e) {
@@ -137,27 +137,36 @@
         const span = $('key-' + id);
         if (span.dataset.revealed === '1') {
             span.textContent = span.dataset.prefix + '…';
+            span.removeAttribute('title');
             delete span.dataset.revealed;
             return;
         }
         try {
             const data = await api('GET', '/api/web/keys/' + id + '/reveal');
-            span.textContent = data.api_key;
+            span.dataset.fullKey = data.api_key;
             span.dataset.prefix = data.api_key.slice(0, 12);
+            span.textContent = data.api_key;
+            span.title = data.api_key; // 列宽固定时超长悬停看完整
             span.dataset.revealed = '1';
         } catch (e) {
             toast(e.message, 'error');
         }
     };
 
-    // 复制 key 明文
+    // 复制 key 明文：优先用已缓存的完整明文，没有则先拉取。
     window.copyKeyText = async function (id) {
         const span = $('key-' + id);
         try {
-            await navigator.clipboard.writeText(span.textContent);
+            let full = span.dataset.fullKey;
+            if (!full) {
+                const data = await api('GET', '/api/web/keys/' + id + '/reveal');
+                full = data.api_key;
+                span.dataset.fullKey = full;
+            }
+            await navigator.clipboard.writeText(full);
             toast('已复制');
-        } catch (_) {
-            toast('复制失败，请手动复制', 'error');
+        } catch (e) {
+            toast(e.message || '复制失败', 'error');
         }
     };
 
